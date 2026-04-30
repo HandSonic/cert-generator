@@ -212,7 +212,7 @@ async function fetchRootCertificates() {
 async function downloadCertificate(id: string) {
   try {
     const res = await $fetch(`/api/certificates/${id}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-x509-ca-cert' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -256,7 +256,7 @@ async function batchDownload() {
       body: { ids: selectedCerts.value },
       responseType: 'blob'
     })
-    const blob = new Blob([res as BlobPart], { type: 'application/zip' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/zip' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -411,10 +411,9 @@ async function confirmDelete() {
         <UTable 
           :data="paginatedCertificates" 
           :columns="columns"
-          :ui="{ 
-            table: 'table-fixed',
-            th: { base: 'whitespace-nowrap' },
-            td: { base: 'whitespace-nowrap truncate' }
+          :ui="{
+            th: 'whitespace-nowrap',
+            td: 'whitespace-nowrap truncate'
           }"
         >
           <template #select-cell="{ row }">

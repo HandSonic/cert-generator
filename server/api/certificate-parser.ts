@@ -15,7 +15,7 @@ if (!fs.existsSync(TEMP_DIR)) {
 // 获取OpenSSL或GmSSL工具路径
 function getSSLToolPath() {
   const config = getConfig();
-  return config.preferGmssl ? config.gmsslPath : config.opensslPath;
+  return config.preferGmssl ? (config.gmsslPath || 'gmssl') : (config.opensslPath || 'openssl');
 }
 
 // 在文件顶部添加接口定义
@@ -58,17 +58,17 @@ async function parseX509Certificate(filePath: string) {
   
   // 获取有效期
   const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-dates', '-noout']);
-  const notBefore = datesOutput.match(/notBefore=(.+)$/m)?.[1].trim() || '';
-  const notAfter = datesOutput.match(/notAfter=(.+)$/m)?.[1].trim() || '';
+  const notBefore = datesOutput.match(/notBefore=(.+)$/m)?.[1]?.trim() || '';
+  const notAfter = datesOutput.match(/notAfter=(.+)$/m)?.[1]?.trim() || '';
   
   // 解析扩展信息
   const extensions = parseExtensions(textOutput);
   
   // 获取签名算法
-  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1].trim() || '';
+  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1]?.trim() || '';
   
   // 获取版本
-  const version = textOutput.match(/Version: (.+?)$/m)?.[1].trim() || '';
+  const version = textOutput.match(/Version: (.+?)$/m)?.[1]?.trim() || '';
   
   return {
     type: 'x509',
@@ -102,7 +102,7 @@ async function parseCSR(filePath: string) {
   const subject = parseNameOutput(subjectOutput.replace('subject=', '').trim());
   
   // 获取签名算法
-  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1].trim() || '';
+  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1]?.trim() || '';
   
   // 解析请求属性
   const attributes = parseCSRAttributes(textOutput);
@@ -134,14 +134,14 @@ async function parseCRL(filePath: string) {
   const issuer = parseNameOutput(issuerOutput.replace('issuer=', '').trim());
   
   // 获取最后更新和下次更新日期
-  const lastUpdate = textOutput.match(/Last Update: (.+)$/m)?.[1].trim() || '';
-  const nextUpdate = textOutput.match(/Next Update: (.+)$/m)?.[1].trim() || '';
+  const lastUpdate = textOutput.match(/Last Update: (.+)$/m)?.[1]?.trim() || '';
+  const nextUpdate = textOutput.match(/Next Update: (.+)$/m)?.[1]?.trim() || '';
   
   // 获取签名算法
-  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1].trim() || '';
+  const signatureAlgorithm = textOutput.match(/Signature Algorithm: (.+)$/m)?.[1]?.trim() || '';
   
   // 获取版本
-  const version = textOutput.match(/Version (.+?) /m)?.[1].trim() || '';
+  const version = textOutput.match(/Version (.+?) /m)?.[1]?.trim() || '';
   
   // 解析已吊销证书列表
   const revokedCertificates = parseRevokedCertificates(textOutput);
@@ -177,13 +177,13 @@ async function parsePKCS7(filePath: string) {
   
   for (const match of certMatches) {
     const certText = match[0];
-    const subject = {};
-    const issuer = {};
+    const subject: Record<string, string> = {};
+    const issuer: Record<string, string> = {};
     
     // 提取主题
     const subjectMatch = certText.match(/Subject:([^\n]+)/);
     if (subjectMatch) {
-      const subjectParts = subjectMatch[1].split(',').map(part => part.trim());
+      const subjectParts = subjectMatch[1]!.split(',').map(part => part.trim());
       for (const part of subjectParts) {
         const [key, value] = part.split('=');
         if (key && value) {
@@ -195,7 +195,7 @@ async function parsePKCS7(filePath: string) {
     // 提取颁发者
     const issuerMatch = certText.match(/Issuer:([^\n]+)/);
     if (issuerMatch) {
-      const issuerParts = issuerMatch[1].split(',').map(part => part.trim());
+      const issuerParts = issuerMatch[1]!.split(',').map(part => part.trim());
       for (const part of issuerParts) {
         const [key, value] = part.split('=');
         if (key && value) {
@@ -206,7 +206,7 @@ async function parsePKCS7(filePath: string) {
     
     // 提取序列号
     const serialMatch = certText.match(/Serial Number:[\s\n]*([0-9a-fA-F:]+)/);
-    const serialNumber = serialMatch ? serialMatch[1].replace(/:/g, '') : '';
+    const serialNumber = serialMatch ? serialMatch[1]!.replace(/:/g, '') : '';
     
     certificates.push({
       subject,
@@ -327,8 +327,8 @@ function parseExtensions(certText: string): CertificateExtensions {
     
     for (const match of extMatches) {
       if (match[1]) {
-        const name = match[1].trim();
-        const value = match[2].trim();
+        const name = match[1]!.trim();
+        const value = match[2]!.trim();
         const critical = match[0].includes('critical');
         
         // 添加到通用扩展数组
@@ -344,7 +344,7 @@ function parseExtensions(certText: string): CertificateExtensions {
           const sanEntries = value.replace(/^\s+/, '').split(',').map(entry => entry.trim());
           structuredExtensions.subjectAltName = sanEntries.map(entry => {
             const parts = entry.split(':');
-            const type = parts[0].trim();
+            const type = parts[0]!.trim();
             const val = parts.slice(1).join(':').trim();
             return { type, value: val };
           });
@@ -375,7 +375,7 @@ function parseExtensions(certText: string): CertificateExtensions {
             // 解析路径长度
             const pathLengthMatch = value.match(/pathlen:(\d+)/);
             if (pathLengthMatch) {
-              structuredExtensions.basicConstraints.pathLength = parseInt(pathLengthMatch[1], 10);
+              structuredExtensions.basicConstraints.pathLength = parseInt(pathLengthMatch[1]!, 10);
             }
           }
         } else if (name === 'TLS Feature' && value.includes('status_request')) {
@@ -406,7 +406,7 @@ function parseCSRAttributes(csrText: string): Array<{name: string; value: string
       if (match[1]) {
         attributes.push({
           name: match[1].trim(),
-          value: match[2].trim(),
+          value: match[2]!.trim(),
           critical: match[0].includes('critical')
         });
       }
@@ -432,8 +432,8 @@ function parseRevokedCertificates(crlText: string): Array<{serialNumber: string;
     const revokedMatches = revokedText.matchAll(/Serial Number: ([^\n]+)[\s\S]*?Revocation Date: ([^\n]+)(?:[\s\S]*?Reason: ([^\n]+))?/g);
     
     for (const match of revokedMatches) {
-      const serialNumber = match[1].trim();
-      const revocationDate = match[2].trim();
+      const serialNumber = match[1]!.trim();
+      const revocationDate = match[2]!.trim();
       const reason = match[3]?.trim();
       
       const revokedCert: {serialNumber: string; revocationDate: string; reason?: string} = {

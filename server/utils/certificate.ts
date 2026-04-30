@@ -18,7 +18,9 @@ const CONFIG_PATH = path.join(process.cwd(), 'data', 'config.json');
 
 // 默认配置
 const DEFAULT_CONFIG = {
-  opensslPath: 'openssl'  // 默认使用系统PATH中的openssl
+  opensslPath: 'openssl',  // 默认使用系统PATH中的openssl
+  gmsslPath: 'gmssl',     // 默认GmSSL路径
+  preferGmssl: false       // 是否优先使用国密
 };
 
 // 确保目录存在
@@ -874,16 +876,16 @@ export async function importRootCertificate(certData: Buffer, keyData: Buffer) {
 
     // 从证书信息中提取数据
     const cnMatch = certInfo.match(/CN\s*=\s*([^,\n]*)/);
-    if (cnMatch) commonName = cnMatch[1].trim();
+    if (cnMatch) commonName = cnMatch[1]!.trim();
 
     const oMatch = certInfo.match(/O\s*=\s*([^,\n]*)/);
-    if (oMatch) organization = oMatch[1].trim();
+    if (oMatch) organization = oMatch[1]!.trim();
 
     const notBeforeMatch = certInfo.match(/Not Before:\s*([^\n]*)/);
-    if (notBeforeMatch) notBefore = notBeforeMatch[1].trim();
+    if (notBeforeMatch) notBefore = notBeforeMatch[1]!.trim();
 
     const notAfterMatch = certInfo.match(/Not After\s*:\s*([^\n]*)/);
-    if (notAfterMatch) notAfter = notAfterMatch[1].trim();
+    if (notAfterMatch) notAfter = notAfterMatch[1]!.trim();
 
     return {
       id,

@@ -28,7 +28,7 @@ async function fetchCertificate() {
 async function downloadCertificate() {
   try {
     const res = await $fetch(`/api/root-certificates/${id.value}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-x509-ca-cert' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = `root-cert-${id.value}.crt`; a.click(); URL.revokeObjectURL(url)
   } catch { toast.add({ title: '下载根证书失败', color: 'error' }) }
@@ -37,7 +37,7 @@ async function downloadCertificate() {
 async function downloadPrivateKey() {
   try {
     const res = await $fetch(`/api/root-certificates/${id.value}/download-key`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-pem-file' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-pem-file' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = `root-key-${id.value}.key`; a.click(); URL.revokeObjectURL(url)
   } catch { toast.add({ title: '下载私钥失败', color: 'error' }) }

@@ -10,6 +10,7 @@ interface RootCertificate {
   keyAlgorithm: string
   expiryDate: string
   isDefault?: boolean
+  isSystem?: boolean
 }
 
 const rootCertificates = ref<RootCertificate[]>([])
@@ -214,7 +215,7 @@ async function importRootCertificateFromText() {
 async function downloadRootCertificate(id: string) {
   try {
     const res = await $fetch(`/api/root-certificates/${id}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-x509-ca-cert' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = `root-cert-${id}.crt`; a.click(); URL.revokeObjectURL(url)
   } catch { toast.add({ title: '下载根证书失败', color: 'error' }) }
@@ -223,7 +224,7 @@ async function downloadRootCertificate(id: string) {
 async function downloadRootPrivateKey(id: string) {
   try {
     const res = await $fetch(`/api/root-certificates/${id}/download-key`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-pem-file' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-pem-file' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = `root-key-${id}.key`; a.click(); URL.revokeObjectURL(url)
   } catch { toast.add({ title: '下载私钥失败', color: 'error' }) }
@@ -339,10 +340,9 @@ async function deleteRootCertificate(id: string) {
         <UTable 
           :data="paginatedCertificates" 
           :columns="columns"
-          :ui="{ 
-            table: 'table-fixed',
-            th: { base: 'whitespace-nowrap' },
-            td: { base: 'whitespace-nowrap truncate' }
+          :ui="{
+            th: 'whitespace-nowrap',
+            td: 'whitespace-nowrap truncate'
           }"
         >
           <template #commonName-cell="{ row }">

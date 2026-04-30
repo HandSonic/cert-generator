@@ -165,7 +165,8 @@ function parseSubjectOrIssuer(str: string): CertificateSubjectInfo {
   const parts = str.split(',');
 
   for (const part of parts) {
-    const [key, value] = part.trim().split('=');
+    const [key, ...rest] = part.trim().split('=');
+    const value = rest.join('=') || '';
 
     switch (key) {
       case 'CN':
@@ -218,7 +219,7 @@ function parseExtensions(text: string): CertificateExtensions {
 
       extensions.subjectAltName = sanEntries.map(entry => {
         const parts = entry.split(':');
-        const type = parts[0].trim();
+        const type = parts[0]!.trim();
         const value = parts.slice(1).join(':').trim();
 
         return { type, value };
@@ -262,7 +263,7 @@ function parseExtensions(text: string): CertificateExtensions {
 
       const pathLengthMatch = basicConstraintsText.match(/pathlen:(\d+)/);
       if (pathLengthMatch) {
-        extensions.basicConstraints.pathLength = parseInt(pathLengthMatch[1], 10);
+        extensions.basicConstraints.pathLength = parseInt(pathLengthMatch[1]!, 10);
       }
     }
   }

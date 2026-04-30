@@ -91,7 +91,7 @@ async function fetchCertificate() {
 async function downloadCertificate() {
   try {
     const res = await $fetch(`/api/certificates/${id.value}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-x509-ca-cert' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -106,7 +106,7 @@ async function downloadCertificate() {
 async function downloadPrivateKey() {
   try {
     const res = await $fetch(`/api/certificates/${id.value}/download-key`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as BlobPart], { type: 'application/x-pem-file' })
+    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-pem-file' })
     const url = window.URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -208,12 +208,12 @@ onMounted(fetchCertificate)
             <UCard 
               class="w-full max-w-3xl border-t-4 shadow-sm hover:shadow-md transition-shadow" 
               :class="item.type === 'root' ? 'border-t-gray-500' : (item.type === 'server' ? 'border-t-primary-500' : 'border-t-blue-400')"
-              :ui="{ body: { padding: 'p-0 sm:p-0' } }"
+              :ui="{ body: 'p-0 sm:p-0' }"
             >
               <template #header>
                 <div class="flex items-center justify-between cursor-pointer" @click="toggleExpand(index)">
                   <div class="flex items-center gap-3">
-                    <UBadge :color="item.type === 'server' ? 'primary' : (item.type === 'root' ? 'gray' : 'blue')" variant="soft" size="md">
+                    <UBadge :color="item.type === 'server' ? 'primary' : (item.type === 'root' ? 'neutral' : 'info')" variant="soft" size="md">
                       {{ item.label }}
                     </UBadge>
                     <span class="text-xs text-gray-500">
