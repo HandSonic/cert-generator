@@ -1,0 +1,51 @@
+import fs from 'fs';
+import path from 'path';
+import { ensureDefaultRootCertificate } from '../utils/certificate';
+
+export default defineEventHandler(async (event) => {
+  const method = getMethod(event);
+
+  if (method === 'GET') {
+    const rootCertsDir = path.join(process.cwd(), 'data', 'root-certificates');
+    const jsonFiles = fs.existsSync(rootCertsDir)
+      ? fs.readdirSync(rootCertsDir).filter(file => file.endsWith('.json'))
+      : [];
+
+    if (!jsonFiles.length) {
+      throw createError({
+        statusCode: 503,
+        statusMessage: '系统未初始化'
+      });
+    }
+
+    return {
+      success: true,
+      message: '系统已初始化'
+    };
+  } else if (method === 'POST') {
+    // 初始化系统，允许设置默认证书类型
+    const body = await readBody(event);
+    const useGmSSL = body.useGmSSL === true;
+    
+    // 创建默认证书
+    try {
+      const defaultCertId = await ensureDefaultRootCertificate(useGmSSL);
+      return {
+        success: true,
+        defaultRootCertId: defaultCertId,
+        message: `系统已初始化，${useGmSSL ? '使用国密SM2算法' : '使用RSA算法'}创建了默认根证书`
+      };
+    } catch (error: any) {
+      console.error('初始化系统失败:', error);
+      throw createError({
+        statusCode: 500,
+        statusMessage: `初始化系统失败: ${error.message}`
+      });
+    }
+  }
+  
+  throw createError({
+    statusCode: 405,
+    statusMessage: '不支持的请求方法'
+  });
+}); 

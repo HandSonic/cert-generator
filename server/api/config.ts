@@ -1,0 +1,88 @@
+import { getConfig, updateConfig } from '../utils/certificate';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import * as fs from 'fs';
+
+const execFileAsync = promisify(execFile);
+
+export default defineEventHandler(async (event) => {
+  // 处理 GET 请求 - 获取配置
+  if (event.method === 'GET') {
+    return {
+      success: true,
+      config: getConfig()
+    };
+  }
+
+  // 处理 POST 请求 - 更新配置
+  if (event.method === 'POST') {
+    try {
+      const body = await readBody(event);
+      const config = updateConfig(body);
+
+      return {
+        success: true,
+        config
+      };
+    } catch (error: any) {
+      console.error('更新配置失败:', error);
+      return {
+        success: false,
+        message: '更新配置失败: ' + error.message
+      };
+    }
+  }
+
+  // 处理 PUT 请求 - 测试 OpenSSL 工具路径
+  if (event.method === 'PUT') {
+    try {
+      const body = await readBody(event);
+
+      if (!body.tool || body.tool !== 'openssl') {
+        return {
+          success: false,
+          message: '仅支持测试 OpenSSL 工具'
+        };
+      }
+
+      // 如果没有提供路径，测试系统 PATH 中的 openssl
+      const toolPath = body.path || 'openssl';
+
+      // 如果提供了路径，检查文件是否存在
+      if (body.path && !fs.existsSync(body.path)) {
+        return {
+          success: false,
+          message: `找不到工具路径: ${body.path}`
+        };
+      }
+
+      // 尝试执行版本命令来测试工具
+      try {
+        const { stdout } = await execFileAsync(toolPath, ['version']);
+        return {
+          success: true,
+          message: body.path ? `工具路径有效: ${body.path}` : '系统 PATH 中的 OpenSSL 可用',
+          version: stdout.trim()
+        };
+      } catch (execError: any) {
+        return {
+          success: false,
+          message: body.path
+            ? `工具路径存在但执行失败: ${execError.message}`
+            : `系统 PATH 中未找到 OpenSSL: ${execError.message}`
+        };
+      }
+    } catch (error: any) {
+      console.error('测试工具路径失败:', error);
+      return {
+        success: false,
+        message: '测试工具路径失败: ' + error.message
+      };
+    }
+  }
+
+  return {
+    success: false,
+    message: '不支持的请求方法'
+  };
+});

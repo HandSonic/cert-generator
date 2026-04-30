@@ -1,0 +1,98 @@
+<script setup lang="ts">
+const route = useRoute()
+
+// 检查设置是否开放
+const settingsEnabled = ref(false)
+
+async function checkSettingsAccess() {
+  try {
+    const res = await $fetch<{ enabled: boolean }>('/api/settings-enabled')
+    settingsEnabled.value = res.enabled
+  } catch {
+    settingsEnabled.value = false
+  }
+}
+
+onMounted(() => {
+  checkSettingsAccess()
+})
+
+const navItems = [
+  { label: '首页', to: '/', icon: 'i-lucide-home' },
+  { label: '生成证书', to: '/generate', icon: 'i-lucide-file-plus' },
+  { label: '管理证书', to: '/manage', icon: 'i-lucide-folder-open' },
+  { label: '根证书管理', to: '/root-certificates', icon: 'i-lucide-shield-check' },
+  { label: '证书查看器', to: '/certificate-viewer', icon: 'i-lucide-eye' }
+]
+
+const mobileItems = computed(() => {
+  const items = [
+    navItems.map(item => ({ label: item.label, icon: item.icon, to: item.to, type: 'link' }))
+  ]
+  
+  // 只有在设置开放时才显示设置入口
+  if (settingsEnabled.value) {
+    items.push([{ label: '设置', icon: 'i-lucide-settings', to: '/settings', type: 'link' }])
+  }
+  
+  return items
+})
+
+function isActive(path: string) {
+  if (path === '/') return route.path === '/'
+  return route.path.startsWith(path)
+}
+
+</script>
+
+<template>
+  <div class="min-h-screen bg-gray-50 dark:bg-gray-950">
+    <header class="bg-white dark:bg-gray-900 shadow-sm border-b border-gray-200 dark:border-gray-800">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex justify-between items-center h-16">
+          <NuxtLink to="/" class="flex items-center gap-2">
+            <UIcon name="i-lucide-shield" class="w-8 h-8 text-primary" />
+            <h1 class="text-xl font-bold text-gray-900 dark:text-white">证书生成管理系统</h1>
+          </NuxtLink>
+          
+          <nav class="hidden md:flex items-center gap-1">
+            <NuxtLink
+              v-for="item in navItems"
+              :key="item.to"
+              :to="item.to"
+              :class="[
+                'flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                isActive(item.to) 
+                  ? 'bg-primary-50 text-primary-600 dark:bg-primary-900/50 dark:text-primary-400' 
+                  : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
+              ]"
+            >
+              <UIcon :name="item.icon" class="w-4 h-4" />
+              {{ item.label }}
+            </NuxtLink>
+            
+            <!-- 只有在设置开放时才显示设置按钮 -->
+            <NuxtLink
+              v-if="settingsEnabled"
+              to="/settings"
+              class="ml-2 p-2 rounded-md text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
+              <UIcon name="i-lucide-settings" class="w-5 h-5" />
+            </NuxtLink>
+          </nav>
+
+          <UDropdownMenu
+            :items="mobileItems"
+            class="md:hidden"
+          >
+            <UButton icon="i-lucide-menu" variant="ghost" color="neutral" />
+          </UDropdownMenu>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
+      <slot />
+    </main>
+  </div>
+</template>
