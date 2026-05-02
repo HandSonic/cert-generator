@@ -10,16 +10,16 @@ services:
     image: cert-generator-v2:latest
     container_name: cert-generator-v2
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-3000}:3000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${HOST_PORT:-12500}:3000"
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
       OPENSSL_PATH: ${OPENSSL_PATH:-openssl}
-      ENABLE_SETTINGS: ${ENABLE_SETTINGS:-false}
+      ENABLE_SETTINGS: ${ENABLE_SETTINGS:-true}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
-    volumes:
-      - ./data:/app/data
+#    volumes:
+#      - ./data:/app/data
     restart: unless-stopped

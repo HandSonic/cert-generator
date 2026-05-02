@@ -38,7 +38,7 @@ onMounted(checkInit)
 
 <template>
   <UApp>
-    <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center py-12 px-4">
+    <div class="min-h-dvh box-border bg-gray-50 dark:bg-gray-950 flex items-center justify-center py-6 px-4 sm:py-12">
       <div class="max-w-md w-full space-y-8">
         <div class="text-center">
           <div class="flex justify-center mb-4">

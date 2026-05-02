@@ -51,7 +51,7 @@ export function getSSLToolPath(): string {
   return getResolvedOpenSSLPath() || DEFAULT_OPENSSL_PATH;
 }
 
-type CertificateKeyAlgorithm = 'rsa2048' | 'rsa4096' | 'ec256' | 'ec384' | 'ed25519' | 'sm2';
+type CertificateKeyAlgorithm = 'rsa2048' | 'rsa4096' | 'ec256' | 'ec384' | 'ec521' | 'ed25519' | 'sm2';
 
 interface CertificateExtensions {
   subjectAltName?: Array<{ type: string, value: string }>;
@@ -76,11 +76,11 @@ interface CertificateOptions {
   locality: string;
   validityPeriod: number;  // 天数
   rootCertId?: string;     // 如果指定了，则使用这个根证书签发
-  keyAlgorithm?: CertificateKeyAlgorithm | string;   // 密钥算法: rsa2048, rsa4096, ec256, ec384, ed25519, sm2
+  keyAlgorithm?: CertificateKeyAlgorithm | string;   // 密钥算法: rsa2048, rsa4096, ec256, ec384, ec521, ed25519, sm2
   extensions?: CertificateExtensions;
 }
 
-const KEY_ALGORITHMS = new Set(['rsa2048', 'rsa4096', 'ec256', 'ec384', 'ed25519', 'sm2']);
+const KEY_ALGORITHMS = new Set(['rsa2048', 'rsa4096', 'ec256', 'ec384', 'ec521', 'ed25519', 'sm2']);
 const KEY_USAGES = new Set(['digitalSignature', 'nonRepudiation', 'keyEncipherment', 'dataEncipherment', 'keyAgreement', 'keyCertSign', 'cRLSign', 'encipherOnly', 'decipherOnly']);
 const EXTENDED_KEY_USAGES = new Set(['serverAuth', 'clientAuth', 'codeSigning', 'emailProtection', 'timeStamping', 'OCSPSigning', 'ocspSigning']);
 const SAN_TYPES = new Set(['DNS', 'IP', 'email', 'URI']);
@@ -416,6 +416,9 @@ export async function createRootCertificate(options: CertificateOptions): Promis
       case 'ec384':
         await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
         break;
+      case 'ec521':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'secp521r1', '-genkey', '-noout', '-out', keyPath]);
+        break;
       case 'ed25519':
         await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);
         break;
@@ -596,6 +599,9 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
         break;
       case 'ec384':
         await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'ec521':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'secp521r1', '-genkey', '-noout', '-out', keyPath]);
         break;
       case 'ed25519':
         await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);

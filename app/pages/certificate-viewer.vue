@@ -3,71 +3,178 @@ definePageMeta({ title: '证书查看器' })
 
 const toast = useToast()
 
+type InputMode = 'remote' | 'paste' | 'upload'
+
 interface CertificateInfo {
   type: string
   raw: string
   parsed: any
 }
 
+const inputMode = ref<InputMode>('remote')
+const remoteTarget = ref('')
 const certificateContent = ref('')
 const fileType = ref('auto')
 const certificateInfo = ref<CertificateInfo | null>(null)
 const isLoading = ref(false)
 const error = ref('')
-
 const uploadedFile = ref<File | null>(null)
+const fileInput = ref<HTMLInputElement | null>(null)
+const sourceDescription = ref('')
+
+const inputModeOptions: Array<{ label: string; value: InputMode; icon: string }> = [
+  { label: '网址获取', value: 'remote', icon: 'i-lucide-globe-2' },
+  { label: '粘贴内容', value: 'paste', icon: 'i-lucide-clipboard' },
+  { label: '上传文件', value: 'upload', icon: 'i-lucide-upload' }
+]
 
 const fileTypeOptions = [
   { label: '自动检测', value: 'auto' },
   { label: '证书 (PEM/DER)', value: 'cert' },
   { label: '证书签名请求 (CSR)', value: 'csr' },
-  { label: '证书吊销列表 (CRL)', value: 'crl' }
+  { label: '证书吊销列表 (CRL)', value: 'crl' },
+  { label: 'PKCS#7 证书链', value: 'pkcs7' }
 ]
+
+const selectedFileName = computed(() => uploadedFile.value?.name || '')
+const selectedFileSize = computed(() => {
+  if (!uploadedFile.value) return ''
+  const size = uploadedFile.value.size
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+})
+
+const canSubmit = computed(() => {
+  if (inputMode.value === 'remote') return Boolean(remoteTarget.value.trim())
+  if (inputMode.value === 'upload') return Boolean(uploadedFile.value)
+  return Boolean(certificateContent.value.trim())
+})
+
+const submitLabel = computed(() => inputMode.value === 'remote' ? '获取并解析' : '解析证书')
+const activeChain = computed(() => getCertificateChain(certificateInfo.value?.parsed))
+
+function selectInputMode(mode: InputMode) {
+  inputMode.value = mode
+  error.value = ''
+}
+
+function clearUploadedFile() {
+  uploadedFile.value = null
+  if (fileInput.value) {
+    fileInput.value.value = ''
+  }
+}
+
+function clearInput() {
+  error.value = ''
+  certificateInfo.value = null
+  sourceDescription.value = ''
+  if (inputMode.value === 'remote') {
+    remoteTarget.value = ''
+    certificateContent.value = ''
+    clearUploadedFile()
+  } else if (inputMode.value === 'paste') {
+    certificateContent.value = ''
+    clearUploadedFile()
+  } else {
+    certificateContent.value = ''
+    clearUploadedFile()
+  }
+}
+
+function shouldPreviewAsText(file: File) {
+  return /\.(pem|crt|cer|csr|crl|p7b|p7c)$/i.test(file.name) || file.type.startsWith('text/')
+}
 
 function handleFileChange(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (!file) return
+  inputMode.value = 'upload'
+  error.value = ''
   uploadedFile.value = file
+
+  if (!shouldPreviewAsText(file)) {
+    certificateContent.value = ''
+    return
+  }
+
   const reader = new FileReader()
   reader.onload = (ev) => {
-    certificateContent.value = ev.target?.result as string
+    if (uploadedFile.value === file) {
+      certificateContent.value = String(ev.target?.result || '')
+    }
   }
   reader.readAsText(file)
 }
 
-async function parseCertificate() {
-  if (!certificateContent.value.trim() && !uploadedFile.value) {
-    error.value = '请输入或上传证书内容'
-    return
+async function submitCertificateForParsing(options: { content?: string; file?: File | null; type?: string }) {
+  const content = options.content || ''
+  const file = options.file || null
+  if (!content.trim() && !file) {
+    throw new Error('请输入、上传或获取证书内容')
   }
+
+  const mappedTypeSource = options.type || fileType.value
+  const mappedType = mappedTypeSource === 'cert' ? 'x509' : mappedTypeSource
+  const fd = new FormData()
+
+  if (file) {
+    fd.append('file', file)
+  } else {
+    fd.append('file', new Blob([content], { type: 'application/x-pem-file' }), 'certificate.pem')
+  }
+  fd.append('type', mappedType)
+
+  const res = await $fetch<{ success: boolean; message?: string; data?: any }>('/api/certificate-parser', {
+    method: 'POST',
+    body: fd
+  })
+
+  if (res.success && res.data) {
+    const d = res.data
+    certificateInfo.value = {
+      type: d.type === 'x509' ? 'certificate' : d.type,
+      raw: d.text || '',
+      parsed: d.parsed || {}
+    }
+  } else {
+    throw new Error(res.message || '解析失败')
+  }
+}
+
+async function parseCertificate() {
   isLoading.value = true
   error.value = ''
   certificateInfo.value = null
   try {
-    const mappedType = fileType.value === 'cert' ? 'x509' : fileType.value
-    const fd = new FormData()
+    if (inputMode.value === 'remote') {
+      const res = await $fetch<{
+        success: boolean;
+        message?: string;
+        certificate?: { pem: string; host: string; port: number; url: string };
+      }>('/api/certificate-viewer/fetch-remote', {
+        method: 'POST',
+        body: { target: remoteTarget.value }
+      })
 
-    if (uploadedFile.value) {
-      fd.append('file', uploadedFile.value)
-    } else {
-      fd.append('file', new Blob([certificateContent.value], { type: 'application/x-pem-file' }), 'certificate.pem')
-    }
-    fd.append('type', mappedType)
-
-    const res = await $fetch<{ success: boolean; message?: string; data?: any }>('/api/certificate-parser', {
-      method: 'POST',
-      body: fd
-    })
-
-    if (res.success && res.data) {
-      const d = res.data
-      certificateInfo.value = {
-        type: d.type === 'x509' ? 'certificate' : d.type,
-        raw: d.text || '',
-        parsed: d.parsed || {}
+      if (!res.success || !res.certificate?.pem) {
+        throw new Error(res.message || '获取远程证书失败')
       }
+
+      certificateContent.value = res.certificate.pem
+      fileType.value = 'cert'
+      clearUploadedFile()
+      sourceDescription.value = `远程站点：${res.certificate.url}`
+      await submitCertificateForParsing({ content: res.certificate.pem, type: 'x509' })
+      toast.add({ title: '已获取并解析远程证书', color: 'success' })
+    } else if (inputMode.value === 'upload') {
+      sourceDescription.value = uploadedFile.value ? `上传文件：${uploadedFile.value.name}` : ''
+      await submitCertificateForParsing({ file: uploadedFile.value })
     } else {
-      error.value = res.message || '解析失败'
+      clearUploadedFile()
+      sourceDescription.value = '粘贴内容'
+      await submitCertificateForParsing({ content: certificateContent.value })
     }
   } catch (e: any) {
     error.value = getApiErrorMessage(e, '解析证书时出错')
@@ -78,6 +185,55 @@ async function parseCertificate() {
 
 function formatDate(d: string) {
   return d ? new Date(d).toLocaleString() : '-'
+}
+
+function getNameValue(name: Record<string, string> | undefined, keys: string[]) {
+  if (!name) return '-'
+  return keys.map(key => name[key]).find(Boolean) || '-'
+}
+
+function getExtensionRows(parsed: any) {
+  const extensions = parsed?.extensions
+  if (Array.isArray(extensions)) return extensions
+  if (Array.isArray(extensions?.extensions)) return extensions.extensions
+  return []
+}
+
+function getCertificateChain(parsed: any) {
+  return Array.isArray(parsed?.chain) ? parsed.chain : []
+}
+
+function getChainRoleLabel(index: number, total: number) {
+  if (index === 0) return '服务器证书'
+  if (index === total - 1) return '最高级证书'
+  return '中间证书'
+}
+
+function getChainRoleHint(index: number, total: number) {
+  if (index === 0) return 'Leaf'
+  if (index === total - 1) return 'Top'
+  return 'Intermediate'
+}
+
+function getDisplayName(name: Record<string, string> | undefined) {
+  return getNameValue(name, ['CN', '通用名称', 'O', '组织']) || '-'
+}
+
+function getOrganizationName(name: Record<string, string> | undefined) {
+  return getNameValue(name, ['O', '组织'])
+}
+
+function hasOrganizationName(name: Record<string, string> | undefined) {
+  return getOrganizationName(name) !== '-'
+}
+
+function getLocationText(name: Record<string, string> | undefined) {
+  if (!name) return '-'
+  return [
+    getNameValue(name, ['L', '地点']),
+    getNameValue(name, ['ST', '省/州']),
+    getNameValue(name, ['C', '国家'])
+  ].filter(v => v !== '-').join(', ') || '-'
 }
 
 async function copyRaw() {
@@ -93,163 +249,295 @@ async function copyRaw() {
 
 <template>
   <div class="space-y-6">
-    <UCard>
-      <template #header>
-        <div class="flex items-center gap-2">
-          <UIcon name="i-lucide-eye" class="w-6 h-6 text-primary" />
-          <h2 class="text-lg font-semibold">证书查看器</h2>
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <div class="flex items-center gap-2 text-primary">
+          <UIcon name="i-lucide-eye" class="h-6 w-6" />
+          <h2 class="text-xl font-semibold text-gray-950 dark:text-white">证书查看器</h2>
         </div>
-      </template>
-
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Input Section -->
-        <div class="lg:col-span-1 space-y-4">
-          <form @submit.prevent="parseCertificate" class="space-y-4">
-            <UCard class="bg-gray-50 dark:bg-gray-800/50">
-              <template #header><h3 class="font-medium text-sm">输入证书</h3></template>
-              <div class="space-y-4">
-                <UFormField label="上传文件">
-                  <input type="file" accept=".crt,.pem,.cer,.der,.csr,.crl" @change="handleFileChange" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100" />
-                </UFormField>
-
-                <div class="relative">
-                  <div class="absolute inset-0 flex items-center" aria-hidden="true">
-                    <div class="w-full border-t border-gray-200 dark:border-gray-700"></div>
-                  </div>
-                  <div class="relative flex justify-center">
-                    <span class="px-2 bg-gray-50 dark:bg-gray-800 text-xs text-gray-500">或</span>
-                  </div>
-                </div>
-
-                <UFormField label="粘贴内容">
-                  <UTextarea v-model="certificateContent" :rows="8" placeholder="-----BEGIN CERTIFICATE-----..." class="font-mono text-xs" />
-                </UFormField>
-
-                <UFormField label="文件类型">
-                  <USelect v-model="fileType" :items="fileTypeOptions" />
-                </UFormField>
-
-                <UButton type="submit" :loading="isLoading" icon="i-lucide-scan" block>解析证书</UButton>
-              </div>
-            </UCard>
-          </form>
-          
-          <UAlert v-if="error" color="error" icon="i-lucide-alert-circle" :title="error" variant="subtle" />
-        </div>
-
-        <!-- Result Section -->
-        <div class="lg:col-span-2">
-          <div v-if="!certificateInfo && !isLoading" class="h-full flex flex-col items-center justify-center text-gray-400 border-2 border-dashed border-gray-200 dark:border-gray-800 rounded-lg p-12">
-            <UIcon name="i-lucide-file-search" class="w-16 h-16 mb-4" />
-            <p>请在左侧上传或粘贴证书内容进行解析</p>
-          </div>
-
-          <div v-else-if="isLoading" class="h-full flex flex-col items-center justify-center py-12">
-            <UIcon name="i-lucide-loader-circle" class="w-12 h-12 animate-spin text-primary" />
-            <p class="mt-4 text-gray-500">正在解析...</p>
-          </div>
-
-          <div v-else-if="certificateInfo" class="space-y-6">
-            <!-- Certificate Details -->
-            <template v-if="certificateInfo.type === 'certificate'">
-              <UCard>
-                <template #header>
-                  <div class="flex items-center justify-between">
-                    <h3 class="font-semibold flex items-center gap-2">
-                      <UIcon name="i-lucide-file-badge" class="w-5 h-5 text-primary" />
-                      证书详情
-                    </h3>
-                    <UBadge color="primary" variant="subtle">X.509 Certificate</UBadge>
-                  </div>
-                </template>
-
-                <div class="space-y-6">
-                  <!-- Subject & Issuer -->
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <h4 class="text-sm font-medium text-gray-500 mb-3 uppercase tracking-wider">主体信息 (Subject)</h4>
-                      <dl class="space-y-2 text-sm">
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">CN</dt><dd class="font-medium">{{ certificateInfo.parsed.subject?.CN || '-' }}</dd></div>
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">O</dt><dd>{{ certificateInfo.parsed.subject?.O || '-' }}</dd></div>
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">OU</dt><dd>{{ certificateInfo.parsed.subject?.OU || '-' }}</dd></div>
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">Location</dt><dd>{{ [certificateInfo.parsed.subject?.L, certificateInfo.parsed.subject?.ST, certificateInfo.parsed.subject?.C].filter(Boolean).join(', ') || '-' }}</dd></div>
-                      </dl>
-                    </div>
-                    <div>
-                      <h4 class="text-sm font-medium text-gray-500 mb-3 uppercase tracking-wider">颁发者信息 (Issuer)</h4>
-                      <dl class="space-y-2 text-sm">
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">CN</dt><dd class="font-medium">{{ certificateInfo.parsed.issuer?.CN || '-' }}</dd></div>
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">O</dt><dd>{{ certificateInfo.parsed.issuer?.O || '-' }}</dd></div>
-                        <div class="flex justify-between py-1 border-b border-gray-100 dark:border-gray-800"><dt class="text-gray-500">OU</dt><dd>{{ certificateInfo.parsed.issuer?.OU || '-' }}</dd></div>
-                      </dl>
-                    </div>
-                  </div>
-
-                  <!-- Validity -->
-                  <div>
-                    <h4 class="text-sm font-medium text-gray-500 mb-3 uppercase tracking-wider">有效期 & 序列号</h4>
-                    <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-                      <div>
-                        <div class="text-gray-500 text-xs mb-1">生效日期</div>
-                        <div class="font-medium">{{ formatDate(certificateInfo.parsed.validFrom) }}</div>
-                      </div>
-                      <div>
-                        <div class="text-gray-500 text-xs mb-1">过期日期</div>
-                        <div class="font-medium" :class="{'text-red-500': new Date() > new Date(certificateInfo.parsed.validTo)}">{{ formatDate(certificateInfo.parsed.validTo) }}</div>
-                      </div>
-                      <div>
-                        <div class="text-gray-500 text-xs mb-1">序列号</div>
-                        <div class="font-mono text-xs break-all">{{ certificateInfo.parsed.serialNumber || '-' }}</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Extensions -->
-                  <div v-if="certificateInfo.parsed.extensions?.length">
-                    <h4 class="text-sm font-medium text-gray-500 mb-3 uppercase tracking-wider">扩展 (Extensions)</h4>
-                    <div class="border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-200 dark:divide-gray-700">
-                      <div v-for="(ext, i) in certificateInfo.parsed.extensions" :key="i" class="p-3">
-                        <div class="flex items-start justify-between mb-1">
-                          <span class="font-medium text-sm">{{ ext.name }}</span>
-                          <UBadge v-if="ext.critical" color="error" variant="subtle" size="xs">Critical</UBadge>
-                        </div>
-                        <div class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">{{ ext.value }}</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </UCard>
-            </template>
-
-            <!-- CSR Details -->
-            <template v-else-if="certificateInfo.type === 'csr'">
-              <UCard>
-                <template #header><h3 class="font-semibold">CSR 详情</h3></template>
-                <pre class="text-xs font-mono bg-gray-50 dark:bg-gray-800 p-4 rounded-lg overflow-auto max-h-96">{{ JSON.stringify(certificateInfo.parsed, null, 2) }}</pre>
-              </UCard>
-            </template>
-
-            <!-- CRL Details -->
-            <template v-else-if="certificateInfo.type === 'crl'">
-              <UCard>
-                <template #header><h3 class="font-semibold">CRL 详情</h3></template>
-                <pre class="text-xs font-mono bg-gray-50 dark:bg-gray-800 p-4 rounded-lg overflow-auto max-h-96">{{ JSON.stringify(certificateInfo.parsed, null, 2) }}</pre>
-              </UCard>
-            </template>
-
-            <!-- Raw Content -->
-            <UCard>
-              <template #header>
-                <div class="flex items-center justify-between">
-                  <h3 class="font-semibold text-sm">原始内容 (PEM)</h3>
-                  <UButton size="xs" variant="ghost" icon="i-lucide-copy" @click="copyRaw">复制</UButton>
-                </div>
-              </template>
-              <pre class="text-xs font-mono bg-gray-900 text-gray-100 p-4 rounded-lg overflow-auto max-h-64">{{ certificateInfo.raw }}</pre>
-            </UCard>
-          </div>
-        </div>
+        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">解析远程 HTTPS 站点、PEM/DER、CSR、CRL 和 PKCS#7。</p>
       </div>
-    </UCard>
+      <UBadge color="neutral" variant="subtle" class="w-fit">OpenSSL Parser</UBadge>
+    </div>
+
+    <div class="grid grid-cols-1 gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
+      <form class="rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900" @submit.prevent="parseCertificate">
+        <div class="border-b border-gray-200 p-5 dark:border-gray-800">
+          <h3 class="text-base font-semibold text-gray-950 dark:text-white">输入来源</h3>
+        </div>
+
+        <div class="space-y-5 p-5">
+          <div class="grid grid-cols-3 gap-1 rounded-lg bg-gray-100 p-1 dark:bg-gray-800">
+            <button
+              v-for="option in inputModeOptions"
+              :key="option.value"
+              type="button"
+              :class="[
+                'flex min-h-10 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors',
+                inputMode === option.value
+                  ? 'bg-white text-primary shadow-sm dark:bg-gray-950'
+                  : 'text-gray-600 hover:text-gray-950 dark:text-gray-300 dark:hover:text-white'
+              ]"
+              @click="selectInputMode(option.value)"
+            >
+              <UIcon :name="option.icon" class="h-4 w-4 shrink-0" />
+              <span class="truncate">{{ option.label }}</span>
+            </button>
+          </div>
+
+          <div v-if="inputMode === 'remote'" class="space-y-4">
+            <UFormField label="HTTPS 网址">
+              <UInput
+                v-model="remoteTarget"
+                icon="i-lucide-link"
+                placeholder="example.com 或 https://example.com:443"
+                class="w-full min-w-0"
+              />
+              <template #hint>仅获取 HTTPS 服务器证书。</template>
+            </UFormField>
+          </div>
+
+          <div v-else-if="inputMode === 'paste'" class="space-y-4">
+            <UFormField label="证书内容">
+              <UTextarea
+                v-model="certificateContent"
+                :rows="14"
+                placeholder="-----BEGIN CERTIFICATE-----"
+                class="w-full min-w-0 font-mono text-xs"
+              />
+            </UFormField>
+          </div>
+
+          <div v-else class="space-y-4">
+            <UFormField label="证书文件">
+              <input
+                ref="fileInput"
+                type="file"
+                accept=".crt,.pem,.cer,.der,.csr,.crl,.p7b,.p7c"
+                class="sr-only"
+                @change="handleFileChange"
+              />
+              <label
+                class="flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center transition-colors hover:border-primary-400 hover:bg-primary-50/50 dark:border-gray-700 dark:bg-gray-950/40 dark:hover:border-primary-500 dark:hover:bg-primary-950/20"
+                @click="fileInput?.click()"
+              >
+                <UIcon name="i-lucide-upload-cloud" class="mb-3 h-8 w-8 text-primary" />
+                <span class="text-sm font-medium text-gray-900 dark:text-white">
+                  {{ selectedFileName || '选择证书文件' }}
+                </span>
+                <span class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {{ selectedFileSize || '支持 PEM、DER、CSR、CRL、P7B' }}
+                </span>
+              </label>
+            </UFormField>
+
+            <div v-if="selectedFileName" class="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-800 dark:bg-gray-950">
+              <div class="flex min-w-0 items-center gap-2">
+                <UIcon name="i-lucide-file-check-2" class="h-4 w-4 shrink-0 text-primary" />
+                <span class="truncate">{{ selectedFileName }}</span>
+              </div>
+              <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" @click="clearUploadedFile" />
+            </div>
+          </div>
+
+          <UFormField label="文件类型">
+            <USelect v-model="fileType" :items="fileTypeOptions" :disabled="inputMode === 'remote'" class="w-full min-w-0" />
+            <template #hint>{{ inputMode === 'remote' ? '远程 HTTPS 固定为 X.509 证书。' : '不确定时保持自动检测。' }}</template>
+          </UFormField>
+
+          <UAlert v-if="error" color="error" icon="i-lucide-alert-circle" :title="error" variant="subtle" />
+
+          <div class="flex gap-2 pt-1">
+            <UButton type="button" color="neutral" variant="outline" icon="i-lucide-rotate-ccw" class="shrink-0" @click="clearInput">
+              清空
+            </UButton>
+            <UButton type="submit" :loading="isLoading" :disabled="!canSubmit" icon="i-lucide-scan" class="min-w-0 flex-1 justify-center">
+              {{ submitLabel }}
+            </UButton>
+          </div>
+        </div>
+      </form>
+
+      <section class="min-h-[560px] rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
+        <div v-if="!certificateInfo && !isLoading" class="flex min-h-[560px] flex-col items-center justify-center px-6 text-center text-gray-400">
+          <div class="mb-4 rounded-full bg-gray-100 p-4 dark:bg-gray-800">
+            <UIcon name="i-lucide-file-search" class="h-12 w-12" />
+          </div>
+          <p class="text-sm">选择一种输入来源后开始解析。</p>
+        </div>
+
+        <div v-else-if="isLoading" class="flex min-h-[560px] flex-col items-center justify-center px-6 text-center">
+          <UIcon name="i-lucide-loader-circle" class="h-12 w-12 animate-spin text-primary" />
+          <p class="mt-4 text-sm text-gray-500">正在获取和解析证书...</p>
+        </div>
+
+        <div v-else-if="certificateInfo" class="space-y-6 p-5">
+          <div class="flex flex-col gap-3 border-b border-gray-200 pb-5 dark:border-gray-800 sm:flex-row sm:items-start sm:justify-between">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <UIcon name="i-lucide-file-badge" class="h-5 w-5 text-primary" />
+                <h3 class="text-lg font-semibold text-gray-950 dark:text-white">
+                  {{ certificateInfo.type === 'certificate' ? 'X.509 证书' : certificateInfo.type.toUpperCase() }}
+                </h3>
+              </div>
+              <p v-if="sourceDescription" class="mt-1 truncate text-sm text-gray-500 dark:text-gray-400">{{ sourceDescription }}</p>
+            </div>
+            <UBadge color="primary" variant="subtle" class="w-fit">{{ certificateInfo.type }}</UBadge>
+          </div>
+
+          <template v-if="certificateInfo.type === 'certificate'">
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                <div class="text-xs text-gray-500">生效日期</div>
+                <div class="mt-1 text-sm font-medium text-gray-950 dark:text-white">{{ formatDate(certificateInfo.parsed.validFrom) }}</div>
+              </div>
+              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                <div class="text-xs text-gray-500">过期日期</div>
+                <div class="mt-1 text-sm font-medium" :class="{ 'text-red-500': new Date() > new Date(certificateInfo.parsed.validTo) }">
+                  {{ formatDate(certificateInfo.parsed.validTo) }}
+                </div>
+              </div>
+              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                <div class="text-xs text-gray-500">签名算法</div>
+                <div class="mt-1 break-all font-mono text-xs text-gray-950 dark:text-white">{{ certificateInfo.parsed.signatureAlgorithm || '-' }}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+                <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">主体信息</h4>
+                <dl class="space-y-2 text-sm">
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                    <dt class="text-gray-500">CN</dt>
+                    <dd class="min-w-0 break-words font-medium">{{ getNameValue(certificateInfo.parsed.subject, ['CN', '通用名称']) }}</dd>
+                  </div>
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                    <dt class="text-gray-500">O</dt>
+                    <dd class="min-w-0 break-words">{{ getOrganizationName(certificateInfo.parsed.subject) }}</dd>
+                  </div>
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                    <dt class="text-gray-500">OU</dt>
+                    <dd class="min-w-0 break-words">{{ getNameValue(certificateInfo.parsed.subject, ['OU', '组织单位']) }}</dd>
+                  </div>
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
+                    <dt class="text-gray-500">位置</dt>
+                    <dd class="min-w-0 break-words">{{ getLocationText(certificateInfo.parsed.subject) }}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+                <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">颁发者信息</h4>
+                <dl class="space-y-2 text-sm">
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                    <dt class="text-gray-500">CN</dt>
+                    <dd class="min-w-0 break-words font-medium">{{ getNameValue(certificateInfo.parsed.issuer, ['CN', '通用名称']) }}</dd>
+                  </div>
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                    <dt class="text-gray-500">O</dt>
+                    <dd class="min-w-0 break-words">{{ getOrganizationName(certificateInfo.parsed.issuer) }}</dd>
+                  </div>
+                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
+                    <dt class="text-gray-500">OU</dt>
+                    <dd class="min-w-0 break-words">{{ getNameValue(certificateInfo.parsed.issuer, ['OU', '组织单位']) }}</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+              <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">序列号</h4>
+              <div class="break-all font-mono text-xs text-gray-700 dark:text-gray-300">{{ certificateInfo.parsed.serialNumber || '-' }}</div>
+            </div>
+
+            <div v-if="activeChain.length" class="rounded-lg border border-gray-200 dark:border-gray-800">
+              <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+                <h4 class="text-sm font-semibold text-gray-950 dark:text-white">证书链</h4>
+                <UBadge color="neutral" variant="subtle" size="xs">{{ activeChain.length }} 张证书</UBadge>
+              </div>
+              <div class="divide-y divide-gray-200 dark:divide-gray-800">
+                <div
+                  v-for="(cert, index) in activeChain"
+                  :key="`${cert.serialNumber || index}-${index}`"
+                  class="grid gap-4 p-4 md:grid-cols-[150px_minmax(0,1fr)]"
+                >
+                  <div class="flex items-start gap-3">
+                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-50 text-sm font-semibold text-primary dark:bg-primary-950/40">
+                      {{ index + 1 }}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-sm font-medium text-gray-950 dark:text-white">{{ getChainRoleLabel(index, activeChain.length) }}</div>
+                      <div class="mt-1 text-xs text-gray-500">{{ getChainRoleHint(index, activeChain.length) }}</div>
+                    </div>
+                  </div>
+
+                  <div class="min-w-0 space-y-3">
+                    <div>
+                      <div class="text-sm font-semibold text-gray-950 dark:text-white">{{ getDisplayName(cert.subject) }}</div>
+                      <div v-if="hasOrganizationName(cert.subject)" class="mt-1 break-words text-xs text-gray-600 dark:text-gray-300">
+                        {{ getOrganizationName(cert.subject) }}
+                      </div>
+                      <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        由 {{ getDisplayName(cert.issuer) }} 签发
+                      </div>
+                    </div>
+                    <div class="grid gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
+                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                        <div class="text-gray-500">生效</div>
+                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validFrom) }}</div>
+                      </div>
+                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                        <div class="text-gray-500">过期</div>
+                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validTo) }}</div>
+                      </div>
+                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                        <div class="text-gray-500">序列号</div>
+                        <div class="mt-1 break-all font-mono text-gray-900 dark:text-white">{{ cert.serialNumber || '-' }}</div>
+                      </div>
+                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                        <div class="text-gray-500">位置</div>
+                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ getLocationText(cert.subject) }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="getExtensionRows(certificateInfo.parsed).length" class="rounded-lg border border-gray-200 dark:border-gray-800">
+              <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+                <h4 class="text-sm font-semibold text-gray-950 dark:text-white">扩展</h4>
+              </div>
+              <div class="divide-y divide-gray-200 dark:divide-gray-800">
+                <div v-for="(ext, i) in getExtensionRows(certificateInfo.parsed)" :key="i" class="p-4">
+                  <div class="mb-1 flex items-start justify-between gap-3">
+                    <span class="text-sm font-medium text-gray-950 dark:text-white">{{ ext.name }}</span>
+                    <UBadge v-if="ext.critical" color="error" variant="subtle" size="xs">Critical</UBadge>
+                  </div>
+                  <div class="break-all font-mono text-xs text-gray-600 dark:text-gray-400">{{ ext.value }}</div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="rounded-lg border border-gray-200 dark:border-gray-800">
+              <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+                <h4 class="text-sm font-semibold text-gray-950 dark:text-white">解析详情</h4>
+              </div>
+              <pre class="max-h-96 overflow-auto bg-gray-50 p-4 font-mono text-xs dark:bg-gray-950/60">{{ JSON.stringify(certificateInfo.parsed, null, 2) }}</pre>
+            </div>
+          </template>
+
+          <div class="rounded-lg border border-gray-200 dark:border-gray-800">
+            <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+              <h4 class="text-sm font-semibold text-gray-950 dark:text-white">原始内容</h4>
+              <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-copy" @click="copyRaw">复制</UButton>
+            </div>
+            <pre class="max-h-72 overflow-auto rounded-b-lg bg-gray-950 p-4 font-mono text-xs text-gray-100">{{ certificateInfo.raw }}</pre>
+          </div>
+        </div>
+      </section>
+    </div>
   </div>
 </template>

@@ -32,7 +32,7 @@ const extensions = reactive({
 
 const keyAlgorithmOptions = [
   { label: 'RSA 2048', value: 'rsa2048' }, { label: 'RSA 4096', value: 'rsa4096' },
-  { label: 'ECC P-256', value: 'ec256' }, { label: 'ECC P-384', value: 'ec384' },
+  { label: 'ECC P-256', value: 'ec256' }, { label: 'ECC P-384', value: 'ec384' }, { label: 'ECC P-521', value: 'ec521' },
   { label: 'Ed25519', value: 'ed25519' }, { label: 'SM2 (国密)', value: 'sm2' }
 ]
 
@@ -252,11 +252,11 @@ onMounted(fetchRootCertificates)
           <template #header><h3 class="font-medium">证书模板</h3></template>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormField label="选择模板">
-              <USelect v-model="selectedTemplate" :items="templateOptions" @update:model-value="applyTemplate" class="w-full" />
+              <USelect v-model="selectedTemplate" :items="templateOptions" @update:model-value="applyTemplate" class="w-full min-w-0" />
             </UFormField>
             <UFormField label="从网站提取信息">
               <div class="flex gap-2">
-                <UInput v-model="domainToFetch" placeholder="输入域名 (如 example.com)" class="flex-1" />
+                <UInput v-model="domainToFetch" placeholder="输入域名 (如 example.com)" class="min-w-0 flex-1" />
                 <UButton @click="fetchCertificateInfo" :loading="fetchingCertInfo" icon="i-lucide-download">提取</UButton>
               </div>
               <template #hint>
@@ -267,18 +267,18 @@ onMounted(fetchRootCertificates)
         </UCard>
 
         <UFormField label="签发方式">
-          <USelect v-model="formData.rootCertId" :items="rootCertOptions" />
+          <USelect v-model="formData.rootCertId" :items="rootCertOptions" class="w-full min-w-0" />
           <template #hint>{{ gmCompatibilityHint }}</template>
         </UFormField>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="availableKeyAlgorithmOptions" /></UFormField>
-          <UFormField label="通用名称 (CN)"><UInput v-model="formData.commonName" placeholder="example.com" /></UFormField>
-          <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." /></UFormField>
-          <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="IT Department" /></UFormField>
-          <UFormField label="国家 (C)"><UInput v-model="formData.country" placeholder="CN" maxlength="2" /></UFormField>
-          <UFormField label="省/州 (ST)"><UInput v-model="formData.state" placeholder="Beijing" /></UFormField>
-          <UFormField label="地区 (L)"><UInput v-model="formData.locality" placeholder="Beijing" /></UFormField>
+          <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="availableKeyAlgorithmOptions" class="w-full min-w-0" /></UFormField>
+          <UFormField label="通用名称 (CN)"><UInput v-model="formData.commonName" placeholder="example.com" class="w-full min-w-0" /></UFormField>
+          <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." class="w-full min-w-0" /></UFormField>
+          <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="IT Department" class="w-full min-w-0" /></UFormField>
+          <UFormField label="国家 (C)"><UInput v-model="formData.country" placeholder="CN" maxlength="2" class="w-full min-w-0" /></UFormField>
+          <UFormField label="省/州 (ST)"><UInput v-model="formData.state" placeholder="Beijing" class="w-full min-w-0" /></UFormField>
+          <UFormField label="地区 (L)"><UInput v-model="formData.locality" placeholder="Beijing" class="w-full min-w-0" /></UFormField>
         </div>
 
         <UFormField label="有效期">
@@ -302,7 +302,7 @@ onMounted(fetchRootCertificates)
               <div class="space-y-2">
                 <div v-for="(san, i) in extensions.subjectAltName" :key="i" class="flex gap-2">
                   <USelect v-model="san.type" :items="sanTypeOptions" class="w-32" />
-                  <UInput v-model="san.value" placeholder="example.com" class="flex-1" />
+                  <UInput v-model="san.value" placeholder="example.com" class="min-w-0 flex-1" />
                   <UButton icon="i-lucide-minus-circle" color="error" variant="ghost" @click="removeSAN(i)" />
                 </div>
                 <UButton icon="i-lucide-plus" variant="soft" size="sm" @click="addSAN">添加</UButton>

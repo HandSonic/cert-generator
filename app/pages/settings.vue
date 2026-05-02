@@ -197,7 +197,7 @@ onMounted(() => {
 
         <UFormField label="OpenSSL 路径">
           <div class="flex gap-2">
-            <UInput v-model="config.opensslPath" placeholder="留空则自动查找系统 PATH 中的 openssl" class="flex-1" />
+            <UInput v-model="config.opensslPath" placeholder="留空则自动查找系统 PATH 中的 openssl" class="min-w-0 flex-1" />
             <UButton @click="testOpenSSL" variant="outline">测试连接</UButton>
           </div>
           <template #hint>
@@ -218,7 +218,7 @@ onMounted(() => {
               <p class="font-medium text-blue-700 dark:text-blue-300">支持的密钥算法</p>
               <ul class="mt-1 text-blue-600 dark:text-blue-400 space-y-1">
                 <li>• RSA 2048 / 4096</li>
-                <li>• ECDSA P-256 / P-384</li>
+                <li>• ECDSA P-256 / P-384 / P-521</li>
                 <li>• Ed25519</li>
                 <li>• SM2 (国密) - 需要 OpenSSL 3.0+</li>
               </ul>
@@ -284,21 +284,21 @@ onMounted(() => {
             </UFormField>
 
             <UFormField label="当前用户">
-              <UInput :model-value="auth.username || '-'" disabled />
+              <UInput :model-value="auth.username || '-'" disabled class="w-full min-w-0" />
             </UFormField>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <UFormField label="用户名" required>
-              <UInput v-model="userForm.username" :disabled="auth.envManaged" placeholder="admin" />
+              <UInput v-model="userForm.username" :disabled="auth.envManaged" placeholder="admin" class="w-full min-w-0" />
             </UFormField>
 
             <UFormField label="新密码" required>
-              <UInput v-model="userForm.password" :disabled="auth.envManaged" type="password" placeholder="至少 6 位" />
+              <UInput v-model="userForm.password" :disabled="auth.envManaged" type="password" placeholder="至少 6 位" class="w-full min-w-0" />
             </UFormField>
 
             <UFormField label="确认密码" required>
-              <UInput v-model="userForm.confirmPassword" :disabled="auth.envManaged" type="password" placeholder="再次输入密码" />
+              <UInput v-model="userForm.confirmPassword" :disabled="auth.envManaged" type="password" placeholder="再次输入密码" class="w-full min-w-0" />
             </UFormField>
           </div>
 

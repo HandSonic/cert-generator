@@ -154,7 +154,7 @@ function formatDate(d: string) {
 function formatAlgo(algo: string) {
   const map: Record<string, string> = {
     rsa2048: 'RSA 2048', rsa4096: 'RSA 4096', ec256: 'ECDSA P-256',
-    ec384: 'ECDSA P-384', ed25519: 'Ed25519', sm2: 'SM2 (国密)'
+    ec384: 'ECDSA P-384', ec521: 'ECDSA P-521', ed25519: 'Ed25519', sm2: 'SM2 (国密)'
   }
   return map[algo] || algo || 'RSA 2048'
 }
@@ -360,16 +360,16 @@ async function confirmDelete() {
       <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4 mb-6">
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
           <UFormField label="搜索">
-            <UInput v-model="searchQuery" placeholder="按通用名称或组织搜索" icon="i-lucide-search" />
+            <UInput v-model="searchQuery" placeholder="按通用名称或组织搜索" icon="i-lucide-search" class="w-full min-w-0" />
           </UFormField>
           <UFormField label="状态">
-            <USelect v-model="filters.status" :items="statusOptions" />
+            <USelect v-model="filters.status" :items="statusOptions" class="w-full min-w-0" />
           </UFormField>
           <UFormField label="签发方式">
-            <USelect v-model="filters.issuer" :items="issuerOptions" />
+            <USelect v-model="filters.issuer" :items="issuerOptions" class="w-full min-w-0" />
           </UFormField>
           <UFormField label="根证书">
-            <USelect v-model="filters.rootCertId" :items="rootCertOptions" />
+            <USelect v-model="filters.rootCertId" :items="rootCertOptions" class="w-full min-w-0" />
           </UFormField>
         </div>
         <div v-if="selectedCerts.length" class="mt-4 flex items-center gap-4 pt-4 border-t border-gray-200 dark:border-gray-700">
@@ -393,8 +393,8 @@ async function confirmDelete() {
         <UButton to="/generate" class="mt-4" icon="i-lucide-plus">生成新证书</UButton>
       </div>
 
-      <div v-else class="overflow-x-auto" style="scrollbar-gutter: stable;">
-        <div :style="{ minHeight: `${pageSize * 55 + 60}px` }">
+      <div v-else>
+        <div class="overflow-x-auto" style="scrollbar-gutter: stable;">
         <UTable 
           :data="paginatedCertificates" 
           :columns="columns"
@@ -435,7 +435,7 @@ async function confirmDelete() {
         </UTable>
         </div>
 
-        <div class="mt-4 flex justify-between items-center">
+        <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-500">每页显示</span>
             <USelect v-model="pageSize" :items="pageSizeOptions.map(s => ({ label: String(s), value: s }))" class="w-20" />
@@ -455,7 +455,7 @@ async function confirmDelete() {
     >
       <template #body>
         <UFormField label="新证书有效期 (天)">
-          <UInput v-model="renewForm.validityPeriod" type="number" min="1" max="3650" />
+          <UInput v-model="renewForm.validityPeriod" type="number" min="1" max="3650" class="w-full min-w-0" />
           <p class="text-xs text-gray-500 mt-1">默认 365 天 (1 年)</p>
         </UFormField>
       </template>

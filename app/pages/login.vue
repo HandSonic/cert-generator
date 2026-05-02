@@ -58,7 +58,7 @@ onMounted(checkStatus)
 
 <template>
   <UApp>
-    <div class="min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center py-12 px-4">
+    <div class="min-h-dvh box-border bg-gray-50 dark:bg-gray-950 flex items-center justify-center py-6 px-4 sm:py-12">
       <div class="w-full max-w-md space-y-8">
         <div class="text-center">
           <div class="flex justify-center mb-4">
@@ -77,11 +77,11 @@ onMounted(checkStatus)
 
           <form v-else-if="authEnabled" class="space-y-5" @submit.prevent="login">
             <UFormField label="用户名" required>
-              <UInput v-model="form.username" autocomplete="username" autofocus />
+              <UInput v-model="form.username" autocomplete="username" autofocus class="w-full min-w-0" />
             </UFormField>
 
             <UFormField label="密码" required>
-              <UInput v-model="form.password" type="password" autocomplete="current-password" />
+              <UInput v-model="form.password" type="password" autocomplete="current-password" class="w-full min-w-0" />
             </UFormField>
 
             <UButton type="submit" :loading="loading" class="w-full" size="lg" icon="i-lucide-log-in">

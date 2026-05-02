@@ -8,6 +8,7 @@ import { getSSLToolPath } from '../utils/certificate';
 const execFileAsync = promisify(execFile);
 const OPENSSL_PARSE_OPTIONS = { timeout: 5000, maxBuffer: 1024 * 1024 * 4 };
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 2;
+const PEM_CERTIFICATE_REGEX = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
 
 // 创建临时目录用于存储上传的文件
 const TEMP_DIR = path.join(process.cwd(), 'tmp');
@@ -36,6 +37,22 @@ interface CertificateExtensions {
  * @returns 解析后的证书信息
  */
 async function parseX509Certificate(filePath: string) {
+  const certificates = extractCertificatePems(filePath);
+  if (certificates.length > 1) {
+    return await parseX509CertificateChain(certificates);
+  }
+
+  const parsedCert = await parseSingleX509Certificate(filePath);
+  return {
+    ...parsedCert,
+    parsed: {
+      ...parsedCert.parsed,
+      chain: [createCertificateChainEntry(parsedCert.parsed, 0, 'leaf', certificates[0] || '')]
+    }
+  };
+}
+
+async function parseSingleX509Certificate(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取证书文本信息
@@ -80,6 +97,52 @@ async function parseX509Certificate(filePath: string) {
       version,
       extensions
     }
+  };
+}
+
+async function parseX509CertificateChain(certificates: string[]) {
+  const chain = [];
+  const textParts = [];
+
+  for (const [index, pem] of certificates.entries()) {
+    const certFilePath = path.join(TEMP_DIR, `cert-chain-${randomUUID()}-${index}.pem`);
+    try {
+      fs.writeFileSync(certFilePath, pem, { encoding: 'utf8', mode: 0o600 });
+      const parsedCert = await parseSingleX509Certificate(certFilePath);
+      textParts.push(`Certificate ${index + 1}:\n${parsedCert.text}`);
+      chain.push(createCertificateChainEntry(
+        parsedCert.parsed,
+        index,
+        index === 0 ? 'leaf' : index === certificates.length - 1 ? 'top' : 'intermediate',
+        pem
+      ));
+    } finally {
+      try {
+        if (fs.existsSync(certFilePath)) {
+          fs.unlinkSync(certFilePath);
+        }
+      } catch (error) {
+        console.error('删除证书链临时文件失败:', error);
+      }
+    }
+  }
+
+  return {
+    type: 'x509',
+    text: textParts.join('\n\n'),
+    parsed: {
+      ...chain[0],
+      chain
+    }
+  };
+}
+
+function createCertificateChainEntry(parsed: any, position: number, role: string, pem: string) {
+  return {
+    position,
+    role,
+    pem,
+    ...parsed
   };
 }
 
@@ -180,25 +243,13 @@ async function parsePKCS7(filePath: string) {
     // 提取主题
     const subjectMatch = certText.match(/Subject:([^\n]+)/);
     if (subjectMatch) {
-      const subjectParts = subjectMatch[1]!.split(',').map(part => part.trim());
-      for (const part of subjectParts) {
-        const [key, value] = part.split('=');
-        if (key && value) {
-          subject[key.trim()] = value.trim();
-        }
-      }
+      Object.assign(subject, parseNameOutput(subjectMatch[1]!.trim()));
     }
     
     // 提取颁发者
     const issuerMatch = certText.match(/Issuer:([^\n]+)/);
     if (issuerMatch) {
-      const issuerParts = issuerMatch[1]!.split(',').map(part => part.trim());
-      for (const part of issuerParts) {
-        const [key, value] = part.split('=');
-        if (key && value) {
-          issuer[key.trim()] = value.trim();
-        }
-      }
+      Object.assign(issuer, parseNameOutput(issuerMatch[1]!.trim()));
     }
     
     // 提取序列号
@@ -271,11 +322,14 @@ async function autoDetectAndParse(filePath: string) {
  */
 function parseNameOutput(nameStr: string): Record<string, string> {
   const result: Record<string, string> = {};
-  const parts = nameStr.split(',');
+  const parts = splitEscapedDN(nameStr);
   
   for (const part of parts) {
-    const [key, value] = part.split('=');
+    const [key, ...rest] = part.split('=');
+    const value = rest.join('=');
     if (key && value) {
+      const normalizedKey = normalizeDNKey(key);
+      const decodedValue = unescapeDNValue(value);
       // 映射常见的DN字段名称为更友好的显示名称
       const dnFieldMap: Record<string, string> = {
         'CN': '通用名称',
@@ -289,12 +343,76 @@ function parseNameOutput(nameStr: string): Record<string, string> {
         'DC': '域组件'
       };
       
-      const friendlyName = dnFieldMap[key] || key;
-      result[friendlyName] = value;
+      const friendlyName = dnFieldMap[normalizedKey] || normalizedKey;
+      result[normalizedKey] = decodedValue;
+      if (friendlyName !== normalizedKey) {
+        result[friendlyName] = decodedValue;
+      }
     }
   }
   
   return result;
+}
+
+function normalizeDNKey(key: string) {
+  const trimmed = key.trim();
+  const aliases: Record<string, string> = {
+    commonName: 'CN',
+    organizationName: 'O',
+    organizationalUnitName: 'OU',
+    localityName: 'L',
+    stateOrProvinceName: 'ST',
+    countryName: 'C',
+    email: 'emailAddress'
+  };
+
+  return aliases[trimmed] || trimmed;
+}
+
+function splitEscapedDN(nameStr: string) {
+  const parts: string[] = [];
+  let current = '';
+  let escaped = false;
+
+  for (const char of nameStr) {
+    if (escaped) {
+      current += `\\${char}`;
+      escaped = false;
+      continue;
+    }
+
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+
+    if (char === ',') {
+      parts.push(current.trim());
+      current = '';
+      continue;
+    }
+
+    current += char;
+  }
+
+  if (escaped) {
+    current += '\\';
+  }
+
+  if (current.trim()) {
+    parts.push(current.trim());
+  }
+
+  return parts;
+}
+
+function unescapeDNValue(value: string) {
+  return value.trim().replace(/\\([,=+<>#;"\\ /])/g, '$1');
+}
+
+function extractCertificatePems(filePath: string) {
+  const content = fs.readFileSync(filePath, 'utf8');
+  return [...content.matchAll(PEM_CERTIFICATE_REGEX)].map(match => match[0]);
 }
 
 /**

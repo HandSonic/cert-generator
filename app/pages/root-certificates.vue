@@ -55,7 +55,7 @@ const keyFile = ref<File | null>(null)
 
 const keyAlgorithmOptions = [
   { label: 'RSA 2048', value: 'rsa2048' }, { label: 'RSA 4096', value: 'rsa4096' },
-  { label: 'ECC P-256', value: 'ec256' }, { label: 'ECC P-384', value: 'ec384' },
+  { label: 'ECC P-256', value: 'ec256' }, { label: 'ECC P-384', value: 'ec384' }, { label: 'ECC P-521', value: 'ec521' },
   { label: 'Ed25519', value: 'ed25519' }, { label: 'SM2 (国密)', value: 'sm2' }
 ]
 
@@ -122,7 +122,7 @@ const paginatedCertificates = computed(() => {
 function isExpired(cert: RootCertificate) { return new Date() > new Date(cert.expiryDate) }
 function formatDate(d: string) { return new Date(d).toLocaleDateString() }
 function formatAlgo(algo: string) {
-  const map: Record<string, string> = { rsa2048: 'RSA 2048', rsa4096: 'RSA 4096', ec256: 'ECDSA P-256', ec384: 'ECDSA P-384', ed25519: 'Ed25519', sm2: 'SM2 (国密)' }
+  const map: Record<string, string> = { rsa2048: 'RSA 2048', rsa4096: 'RSA 4096', ec256: 'ECDSA P-256', ec384: 'ECDSA P-384', ec521: 'ECDSA P-521', ed25519: 'Ed25519', sm2: 'SM2 (国密)' }
   return map[algo] || algo || 'RSA 4096'
 }
 
@@ -251,13 +251,13 @@ async function deleteRootCertificate(id: string) {
         <template #header><h3 class="font-medium">创建新根证书</h3></template>
         <form @submit.prevent="createRootCertificate" class="space-y-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="keyAlgorithmOptions" /></UFormField>
-            <UFormField label="通用名称 (CN)" required><UInput v-model="formData.commonName" placeholder="My Root CA" /></UFormField>
-            <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." /></UFormField>
-            <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="Certificate Authority" /></UFormField>
-            <UFormField label="国家 (C)"><UInput v-model="formData.country" placeholder="CN" maxlength="2" /></UFormField>
-            <UFormField label="省/州 (ST)"><UInput v-model="formData.state" placeholder="Beijing" /></UFormField>
-            <UFormField label="地区 (L)"><UInput v-model="formData.locality" placeholder="Beijing" /></UFormField>
+            <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="keyAlgorithmOptions" class="w-full min-w-0" /></UFormField>
+            <UFormField label="通用名称 (CN)" required><UInput v-model="formData.commonName" placeholder="My Root CA" class="w-full min-w-0" /></UFormField>
+            <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." class="w-full min-w-0" /></UFormField>
+            <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="Certificate Authority" class="w-full min-w-0" /></UFormField>
+            <UFormField label="国家 (C)"><UInput v-model="formData.country" placeholder="CN" maxlength="2" class="w-full min-w-0" /></UFormField>
+            <UFormField label="省/州 (ST)"><UInput v-model="formData.state" placeholder="Beijing" class="w-full min-w-0" /></UFormField>
+            <UFormField label="地区 (L)"><UInput v-model="formData.locality" placeholder="Beijing" class="w-full min-w-0" /></UFormField>
             <UFormField label="有效期">
               <div class="flex gap-2">
                 <UInput v-model.number="formData.validityValue" type="number" min="1" class="w-24" />
@@ -293,10 +293,10 @@ async function deleteRootCertificate(id: string) {
         <template #header><h3 class="font-medium">从文本粘贴导入根证书</h3></template>
         <form @submit.prevent="importRootCertificateFromText" class="space-y-4">
           <UFormField label="证书内容 (PEM格式)" required>
-            <UTextarea v-model="pasteData.cert" :rows="6" placeholder="-----BEGIN CERTIFICATE-----..." />
+            <UTextarea v-model="pasteData.cert" :rows="6" placeholder="-----BEGIN CERTIFICATE-----..." class="w-full min-w-0" />
           </UFormField>
           <UFormField label="私钥内容 (PEM格式)" required>
-            <UTextarea v-model="pasteData.key" :rows="6" placeholder="-----BEGIN PRIVATE KEY-----..." />
+            <UTextarea v-model="pasteData.key" :rows="6" placeholder="-----BEGIN PRIVATE KEY-----..." class="w-full min-w-0" />
           </UFormField>
           <div class="flex justify-end gap-2">
             <UButton variant="outline" @click="showPasteForm = false">取消</UButton>
@@ -316,8 +316,8 @@ async function deleteRootCertificate(id: string) {
         <UButton class="mt-4" @click="showCreateForm = true" leading-icon="i-lucide-plus">创建根证书</UButton>
       </div>
 
-      <div v-else-if="!showCreateForm && !showImportForm && !showPasteForm" class="overflow-x-auto" style="scrollbar-gutter: stable;">
-        <div :style="{ minHeight: `${pageSize * 55 + 60}px` }">
+      <div v-else-if="!showCreateForm && !showImportForm && !showPasteForm">
+        <div class="overflow-x-auto" style="scrollbar-gutter: stable;">
         <UTable 
           :data="paginatedCertificates" 
           :columns="columns"
@@ -348,7 +348,7 @@ async function deleteRootCertificate(id: string) {
         </UTable>
         </div>
 
-        <div class="mt-4 flex justify-between items-center">
+        <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-500">每页显示</span>
             <USelect v-model="pageSize" :items="pageSizeOptions.map(s => ({ label: String(s), value: s }))" class="w-20" />

@@ -11,7 +11,7 @@ const { getCertificateDownloadItems } = useCertificateDownloads()
 
 function formatDate(d: string) { return new Date(d).toLocaleDateString() }
 function formatAlgo(algo: string) {
-  const map: Record<string, string> = { rsa2048: 'RSA 2048', rsa4096: 'RSA 4096', ec256: 'ECDSA P-256', ec384: 'ECDSA P-384', ed25519: 'Ed25519', sm2: 'SM2 (国密)' }
+  const map: Record<string, string> = { rsa2048: 'RSA 2048', rsa4096: 'RSA 4096', ec256: 'ECDSA P-256', ec384: 'ECDSA P-384', ec521: 'ECDSA P-521', ed25519: 'Ed25519', sm2: 'SM2 (国密)' }
   return map[algo] || algo || 'RSA 4096'
 }
 function isExpired() { return certificate.value && new Date() > new Date(certificate.value.expiryDate) }

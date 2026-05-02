@@ -146,7 +146,16 @@ export async function assertPublicRemoteTarget(host: string) {
 
 async function runOpenSSL(args: string[], input = '', timeout = PARSE_TIMEOUT_MS) {
   return await new Promise<string>((resolve, reject) => {
-    const child = spawn(getSSLToolPath(), args, {
+    const command = getSSLToolPath();
+    const env = { ...process.env };
+    if (command.includes('/') || command.includes('\\')) {
+      const commandDir = path.dirname(command);
+      const pathSep = process.platform === 'win32' ? ';' : ':';
+      env.PATH = `${commandDir}${pathSep}${env.PATH || ''}`;
+    }
+
+    const child = spawn(command, args, {
+      env,
       stdio: ['pipe', 'pipe', 'pipe']
     });
     const timer = setTimeout(() => {
@@ -181,7 +190,13 @@ async function runOpenSSL(args: string[], input = '', timeout = PARSE_TIMEOUT_MS
       }
     });
 
-    child.on('error', error => fail(error));
+    child.on('error', (error: any) => {
+      if (error?.code === 'ENOENT') {
+        fail(new Error(`找不到 OpenSSL 工具路径: ${command}。请通过 OPENSSL_PATH 环境变量或设置页面配置正确路径。`));
+        return;
+      }
+      fail(error);
+    });
     child.on('close', code => {
       if (settled) return;
       settled = true;
@@ -204,6 +219,17 @@ export async function fetchRemoteCertificatePem(options: {
   starttls?: string;
   input?: string;
 }) {
+  const chain = await fetchRemoteCertificateChainPems(options);
+  return chain[0]!;
+}
+
+export async function fetchRemoteCertificateChainPems(options: {
+  host: string;
+  port: number;
+  servername?: string;
+  starttls?: string;
+  input?: string;
+}) {
   const target = await resolvePublicRemoteTarget(options.host);
   const servername = options.servername || target.servername;
 
@@ -216,12 +242,13 @@ export async function fetchRemoteCertificatePem(options: {
   }
 
   const output = await runOpenSSL(args, options.input || '', FETCH_TIMEOUT_MS);
-  const certMatch = output.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
-  if (!certMatch) {
+  const certMatches = [...output.matchAll(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)]
+    .map(match => match[0]);
+  if (!certMatches.length) {
     throw new Error('无法从输出中提取证书');
   }
 
-  return certMatch[0];
+  return certMatches;
 }
 
 export async function parseRemoteCertificatePem(pem: string): Promise<RemoteCertificateInfo> {
