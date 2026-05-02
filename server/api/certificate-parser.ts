@@ -2,9 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import { getSSLToolPath } from '../utils/certificate';
 
 const execFileAsync = promisify(execFile);
+const OPENSSL_PARSE_OPTIONS = { timeout: 5000, maxBuffer: 1024 * 1024 * 4 };
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 2;
 
 // 创建临时目录用于存储上传的文件
 const TEMP_DIR = path.join(process.cwd(), 'tmp');
@@ -36,22 +39,22 @@ async function parseX509Certificate(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取证书文本信息
-  const { stdout: textOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-text', '-noout']);
+  const { stdout: textOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
 
   // 获取主题信息
-  const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-subject', '-nameopt', 'RFC2253', '-noout']);
+  const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-subject', '-nameopt', 'RFC2253', '-noout'], OPENSSL_PARSE_OPTIONS);
   const subject = parseNameOutput(subjectOutput.replace('subject=', '').trim());
   
   // 获取颁发者信息
-  const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-issuer', '-nameopt', 'RFC2253', '-noout']);
+  const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-issuer', '-nameopt', 'RFC2253', '-noout'], OPENSSL_PARSE_OPTIONS);
   const issuer = parseNameOutput(issuerOutput.replace('issuer=', '').trim());
   
   // 获取序列号
-  const { stdout: serialOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-serial', '-noout']);
+  const { stdout: serialOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-serial', '-noout'], OPENSSL_PARSE_OPTIONS);
   const serialNumber = serialOutput.replace('serial=', '').trim();
   
   // 获取有效期
-  const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-dates', '-noout']);
+  const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', filePath, '-dates', '-noout'], OPENSSL_PARSE_OPTIONS);
   const notBefore = datesOutput.match(/notBefore=(.+)$/m)?.[1]?.trim() || '';
   const notAfter = datesOutput.match(/notAfter=(.+)$/m)?.[1]?.trim() || '';
   
@@ -89,10 +92,10 @@ async function parseCSR(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取CSR文本信息
-  const { stdout: textOutput } = await execFileAsync(sslTool, ['req', '-in', filePath, '-text', '-noout']);
+  const { stdout: textOutput } = await execFileAsync(sslTool, ['req', '-in', filePath, '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
 
   // 获取主题信息
-  const { stdout: subjectOutput } = await execFileAsync(sslTool, ['req', '-in', filePath, '-subject', '-nameopt', 'RFC2253', '-noout']);
+  const { stdout: subjectOutput } = await execFileAsync(sslTool, ['req', '-in', filePath, '-subject', '-nameopt', 'RFC2253', '-noout'], OPENSSL_PARSE_OPTIONS);
   const subject = parseNameOutput(subjectOutput.replace('subject=', '').trim());
   
   // 获取签名算法
@@ -121,10 +124,10 @@ async function parseCRL(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取CRL文本信息
-  const { stdout: textOutput } = await execFileAsync(sslTool, ['crl', '-in', filePath, '-text', '-noout']);
+  const { stdout: textOutput } = await execFileAsync(sslTool, ['crl', '-in', filePath, '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
 
   // 获取颁发者信息
-  const { stdout: issuerOutput } = await execFileAsync(sslTool, ['crl', '-in', filePath, '-issuer', '-nameopt', 'RFC2253', '-noout']);
+  const { stdout: issuerOutput } = await execFileAsync(sslTool, ['crl', '-in', filePath, '-issuer', '-nameopt', 'RFC2253', '-noout'], OPENSSL_PARSE_OPTIONS);
   const issuer = parseNameOutput(issuerOutput.replace('issuer=', '').trim());
   
   // 获取最后更新和下次更新日期
@@ -163,7 +166,7 @@ async function parsePKCS7(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取PKCS#7文本信息
-  const { stdout: textOutput } = await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-print_certs', '-text', '-noout']);
+  const { stdout: textOutput } = await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-print_certs', '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
   
   // 提取证书链中的各个证书
   const certificates = [];
@@ -228,7 +231,7 @@ async function autoDetectAndParse(filePath: string) {
   
   try {
     // 尝试作为X.509证书解析
-    await execFileAsync(sslTool, ['x509', '-in', filePath, '-noout']);
+    await execFileAsync(sslTool, ['x509', '-in', filePath, '-noout'], OPENSSL_PARSE_OPTIONS);
     return await parseX509Certificate(filePath);
   } catch (error) {
     // 不是X.509证书
@@ -236,7 +239,7 @@ async function autoDetectAndParse(filePath: string) {
 
   try {
     // 尝试作为CSR解析
-    await execFileAsync(sslTool, ['req', '-in', filePath, '-noout']);
+    await execFileAsync(sslTool, ['req', '-in', filePath, '-noout'], OPENSSL_PARSE_OPTIONS);
     return await parseCSR(filePath);
   } catch (error) {
     // 不是CSR
@@ -244,7 +247,7 @@ async function autoDetectAndParse(filePath: string) {
 
   try {
     // 尝试作为CRL解析
-    await execFileAsync(sslTool, ['crl', '-in', filePath, '-noout']);
+    await execFileAsync(sslTool, ['crl', '-in', filePath, '-noout'], OPENSSL_PARSE_OPTIONS);
     return await parseCRL(filePath);
   } catch (error) {
     // 不是CRL
@@ -252,7 +255,7 @@ async function autoDetectAndParse(filePath: string) {
 
   try {
     // 尝试作为PKCS#7解析
-    await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-noout']);
+    await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-noout'], OPENSSL_PARSE_OPTIONS);
     return await parsePKCS7(filePath);
   } catch (error) {
     // 不是PKCS#7
@@ -478,16 +481,23 @@ export default defineEventHandler(async (event) => {
         message: '未找到文件数据'
       };
     }
+
+    if (fileData.data.length > MAX_UPLOAD_BYTES) {
+      return {
+        success: false,
+        message: '上传文件不能超过 2MB'
+      };
+    }
     
     // 查找类型部分
     const typeData = data.find(part => part.name === 'type');
     const type = typeData ? new TextDecoder().decode(typeData.data) : 'auto';
     
     // 将文件保存到临时目录
-    const fileName = `cert_${Date.now()}.tmp`;
+    const fileName = `cert-${randomUUID()}.tmp`;
     const filePath = path.join(TEMP_DIR, fileName);
     
-    fs.writeFileSync(filePath, fileData.data);
+    fs.writeFileSync(filePath, fileData.data, { mode: 0o600 });
     
     // 根据指定类型或自动检测解析证书
     let result;

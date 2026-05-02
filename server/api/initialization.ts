@@ -12,9 +12,11 @@ export default defineEventHandler(async (event) => {
       : [];
 
     if (!jsonFiles.length) {
+      const message = '系统未初始化';
       throw createError({
         statusCode: 503,
-        statusMessage: '系统未初始化'
+        statusMessage: message,
+        data: { message }
       });
     }
 
@@ -37,15 +39,19 @@ export default defineEventHandler(async (event) => {
       };
     } catch (error: any) {
       console.error('初始化系统失败:', error);
+      const message = `初始化系统失败: ${error.message}`;
       throw createError({
         statusCode: 500,
-        statusMessage: `初始化系统失败: ${error.message}`
+        statusMessage: message,
+        data: { message }
       });
     }
   }
   
+  const message = '不支持的请求方法';
   throw createError({
     statusCode: 405,
-    statusMessage: '不支持的请求方法'
+    statusMessage: message,
+    data: { message }
   });
 });

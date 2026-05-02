@@ -42,9 +42,11 @@ export default defineEventHandler((event) => {
   }
 
   if (pathname.startsWith('/api/')) {
+    const message = '请先登录';
     throw createError({
       statusCode: 401,
-      statusMessage: '请先登录'
+      statusMessage: message,
+      data: { message }
     });
   }
 
@@ -52,8 +54,10 @@ export default defineEventHandler((event) => {
     return sendRedirect(event, `/login?redirect=${encodeURIComponent(`${pathname}${url.search}`)}`, 302);
   }
 
+  const message = '请先登录';
   throw createError({
     statusCode: 401,
-    statusMessage: '请先登录'
+    statusMessage: message,
+    data: { message }
   });
 });

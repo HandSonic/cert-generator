@@ -164,7 +164,7 @@ async function createRootCertificate() {
       toast.add({ title: '创建根证书失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '创建根证书出错', description: e.message, color: 'error' })
+    toast.add({ title: '创建根证书出错', description: getApiErrorMessage(e), color: 'error' })
   } finally { actionLoading.value = false }
 }
 
@@ -188,7 +188,7 @@ async function importRootCertificate() {
       toast.add({ title: '导入根证书失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '导入根证书时出错', description: e.message, color: 'error' })
+    toast.add({ title: '导入根证书时出错', description: getApiErrorMessage(e), color: 'error' })
   } finally { actionLoading.value = false }
 }
 
@@ -209,7 +209,7 @@ async function importRootCertificateFromText() {
       toast.add({ title: '导入根证书失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '导入根证书时出错', description: e.message, color: 'error' })
+    toast.add({ title: '导入根证书时出错', description: getApiErrorMessage(e), color: 'error' })
   } finally { actionLoading.value = false }
 }
 
@@ -222,7 +222,7 @@ async function deleteRootCertificate(id: string) {
     }
     await fetchRootCertificates()
     toast.add({ title: '根证书已删除', color: 'success' })
-  } catch { toast.add({ title: '删除根证书失败', color: 'error' }) }
+  } catch (e: any) { toast.add({ title: '删除根证书失败', description: getApiErrorMessage(e), color: 'error' }) }
 }
 </script>
 

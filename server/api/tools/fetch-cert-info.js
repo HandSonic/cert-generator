@@ -1,9 +1,5 @@
-import { execFileSync } from 'child_process';
-import fs from 'fs';
-import path from 'path';
-import { randomUUID } from 'crypto';
 import { defineEventHandler, getQuery } from 'h3';
-import { getSSLToolPath } from '../../utils/certificate';
+import { fetchAndParseRemoteCertificate, validateRemoteHost } from '../../utils/remote-cert-fetch';
 
 export default defineEventHandler(async (event) => {
   try {
@@ -16,51 +12,18 @@ export default defineEventHandler(async (event) => {
       };
     }
     
-    // 检查域名格式
-    const domainRegex = /^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/;
-    if (!domainRegex.test(domain)) {
-      return {
-        success: false,
-        message: '无效的域名格式'
-      };
-    }
-    
-    // 创建临时目录
-    const tempDir = path.resolve(process.cwd(), 'tmp');
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
-    
-    // 临时文件路径
-    const tempId = randomUUID();
-    const tempCertPath = path.join(tempDir, `${tempId}.cert`);
-    const sslTool = getSSLToolPath();
+    const safeDomain = validateRemoteHost(domain, true);
     
     try {
-      // 使用 OpenSSL 获取网站证书
-      const fullOutput = execFileSync(
-        sslTool,
-        ['s_client', '-servername', domain, '-connect', `${domain}:443`, '-showcerts'],
-        { input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
-      );
-      const certMatch = fullOutput.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
-      if (!certMatch) {
-        throw new Error('无法从输出中提取证书');
-      }
-      fs.writeFileSync(tempCertPath, certMatch[0], 'utf8');
-      
-      // 检查证书是否成功获取
-      if (!fs.existsSync(tempCertPath) || fs.statSync(tempCertPath).size === 0) {
-        throw new Error('无法获取网站证书');
-      }
-      
-      // 解析证书信息
-      const subjectResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-subject', '-nameopt', 'RFC2253'], { encoding: 'utf8' }).trim();
-      const issuerResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253'], { encoding: 'utf8' }).trim();
-      const datesResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-dates'], { encoding: 'utf8' }).trim();
-      
-      // 获取完整的证书文本信息（不使用grep）
-      const certText = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-text'], { encoding: 'utf8' }).trim();
+      const {
+        subjectOutput: subjectResult,
+        datesOutput: datesResult,
+        certText
+      } = await fetchAndParseRemoteCertificate({
+        host: safeDomain,
+        port: 443,
+        servername: safeDomain
+      });
       
       // 解析主题信息
       const subjectFields = {};
@@ -152,22 +115,12 @@ export default defineEventHandler(async (event) => {
         extensions
       };
       
-      // 删除临时文件
-      if (fs.existsSync(tempCertPath)) {
-        fs.unlinkSync(tempCertPath);
-      }
-      
       return {
         success: true,
         certificate
       };
       
     } catch (error) {
-      // 删除临时文件
-      if (fs.existsSync(tempCertPath)) {
-        fs.unlinkSync(tempCertPath);
-      }
-      
       return {
         success: false,
         message: `无法获取证书信息: ${error.message}`

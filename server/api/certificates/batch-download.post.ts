@@ -1,9 +1,21 @@
 import fs from 'fs'
 import path from 'path'
 import JSZip from 'jszip'
+import { UUID_REGEX } from '../utils/validate'
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates')
+const CERTS_DIR_RESOLVED = path.resolve(CERTS_DIR)
+
+function safeCertificatePath(id: string, extension: 'crt' | 'key' | 'json') {
+  const filePath = path.resolve(CERTS_DIR, `${id}.${extension}`)
+  const relative = path.relative(CERTS_DIR_RESOLVED, filePath)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    const message = '无效的证书ID'
+    throw createError({ statusCode: 400, statusMessage: message, data: { message } })
+  }
+  return filePath
+}
 
 export default defineEventHandler(async (event) => {
   try {
@@ -11,15 +23,21 @@ export default defineEventHandler(async (event) => {
     const ids = Array.isArray(body?.ids) ? body.ids.filter(Boolean) : []
 
     if (!ids.length) {
-      throw createError({ statusCode: 400, statusMessage: '缺少证书ID列表' })
+      const message = '缺少证书ID列表'
+      throw createError({ statusCode: 400, statusMessage: message, data: { message } })
+    }
+
+    if (!ids.every(id => typeof id === 'string' && UUID_REGEX.test(id))) {
+      const message = '证书ID列表包含无效ID'
+      throw createError({ statusCode: 400, statusMessage: message, data: { message } })
     }
 
     const zip = new JSZip()
 
     for (const id of ids) {
-      const certPath = path.join(CERTS_DIR, `${id}.crt`)
-      const keyPath = path.join(CERTS_DIR, `${id}.key`)
-      const jsonPath = path.join(CERTS_DIR, `${id}.json`)
+      const certPath = safeCertificatePath(id, 'crt')
+      const keyPath = safeCertificatePath(id, 'key')
+      const jsonPath = safeCertificatePath(id, 'json')
 
       if (fs.existsSync(certPath)) {
         zip.file(`certificate-${id}.crt`, fs.readFileSync(certPath))
@@ -39,15 +57,16 @@ export default defineEventHandler(async (event) => {
 
     return content
   } catch (error: any) {
-    console.error('批量下载证书失败:', error)
-
     if (error?.statusCode) {
       throw error
     }
 
+    console.error('批量下载证书失败:', error)
+    const message = `批量下载证书失败: ${error?.message || '未知错误'}`
     throw createError({
       statusCode: 500,
-      statusMessage: `批量下载证书失败: ${error?.message || '未知错误'}`
+      statusMessage: message,
+      data: { message }
     })
   }
 })

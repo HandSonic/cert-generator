@@ -74,7 +74,7 @@ async function logout() {
     toast.add({ title: '已退出登录', color: 'success' })
     await navigateTo('/login')
   } catch (e: any) {
-    toast.add({ title: '退出失败', description: e.message, color: 'error' })
+    toast.add({ title: '退出失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 

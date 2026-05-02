@@ -80,12 +80,14 @@ npm run build
 
 ```bash
 OPENSSL_PATH=/usr/bin/openssl
-ENABLE_SETTINGS=true
+ENABLE_SETTINGS=false
 ADMIN_USERNAME=admin
 ADMIN_PASSWORD=change-me
 SESSION_SECRET=replace-with-a-long-random-secret
 HOST=0.0.0.0
 PORT=3000
+BIND_ADDRESS=127.0.0.1
+HOST_PORT=3000
 ```
 
 配置优先级:
@@ -95,7 +97,7 @@ PORT=3000
 - `SESSION_SECRET` 用于签名登录 Cookie；未配置时系统会自动生成并保存到 `data/config.json`
 - `ENABLE_SETTINGS=true` 才会显示系统设置页，也才可以在页面中创建、修改或删除本地管理员账号
 
-> 生产或共享网络环境建议始终设置 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `SESSION_SECRET`。
+> 生产或共享网络环境必须设置 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `SESSION_SECRET`。如需从页面修改配置，再显式设置 `ENABLE_SETTINGS=true`。
 
 SM2 国密证书生成要求 OpenSSL 3.0+。
 
@@ -111,8 +113,8 @@ docker build -t cert-generator-v2 .
 
 ```bash
 docker run -d --name cert-generator-v2 \
-  -p 3000:3000 \
-  -e ENABLE_SETTINGS=true \
+  -p 127.0.0.1:3000:3000 \
+  -e ENABLE_SETTINGS=false \
   -e OPENSSL_PATH=openssl \
   -e ADMIN_USERNAME=admin \
   -e ADMIN_PASSWORD=change-me \
@@ -127,6 +129,8 @@ docker run -d --name cert-generator-v2 \
 cp .env.example .env
 docker compose up -d
 ```
+
+Compose 默认只监听 `127.0.0.1:3000`，如需对外开放请在 `.env` 中显式设置 `BIND_ADDRESS=0.0.0.0`，并先配置管理员账号和会话密钥。
 
 ## 数据持久化
 

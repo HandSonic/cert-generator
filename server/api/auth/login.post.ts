@@ -3,9 +3,11 @@ import { createLoginSession, getAuthStatus, verifyCredentials } from '../../util
 export default defineEventHandler(async (event) => {
   const status = getAuthStatus(event);
   if (!status.enabled) {
+    const message = '登录未启用';
     throw createError({
       statusCode: 400,
-      statusMessage: '登录未启用'
+      statusMessage: message,
+      data: { message }
     });
   }
 
@@ -14,9 +16,11 @@ export default defineEventHandler(async (event) => {
   const password = body.password || '';
 
   if (!verifyCredentials(username, password)) {
+    const message = '用户名或密码错误';
     throw createError({
       statusCode: 401,
-      statusMessage: '用户名或密码错误'
+      statusMessage: message,
+      data: { message }
     });
   }
 

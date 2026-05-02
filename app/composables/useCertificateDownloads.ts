@@ -48,15 +48,7 @@ function saveBlob(blob: Blob, fileName: string) {
 }
 
 async function readErrorMessage(response: Response) {
-  const text = await response.text()
-  if (!text) return response.statusText || '下载失败'
-
-  try {
-    const payload = JSON.parse(text)
-    return payload.message || payload.statusMessage || text
-  } catch {
-    return text
-  }
+  return readApiErrorResponse(response, '下载失败')
 }
 
 export function useCertificateDownloads() {
@@ -109,7 +101,7 @@ export function useCertificateDownloads() {
     } catch (error: any) {
       toast.add({
         title: '下载证书失败',
-        description: error?.message,
+        description: getApiErrorMessage(error, '下载失败'),
         color: 'error'
       })
     }

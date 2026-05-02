@@ -1,15 +1,6 @@
-import { defineEventHandler, readBody } from 'h3';
-import { execFile, execFileSync } from 'child_process';
-import { promisify } from 'util';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
-import { getSSLToolPath } from '../../utils/certificate';
-
-const execFileAsync = promisify(execFile);
+import { fetchAndParseRemoteCertificate, validateRemoteHost } from '../../utils/remote-cert-fetch';
 
 // 合法域名正则（防止命令注入）
-const DOMAIN_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
 
 interface CertificateSubjectInfo {
   commonName: string;
@@ -45,62 +36,20 @@ export default defineEventHandler(async (event) => {
   try {
     const { domain } = await readBody<RequestBody>(event);
 
-    if (!domain) {
-      return {
-        success: false,
-        message: '域名不能为空'
-      };
-    }
-
-    // 验证域名格式，防止命令注入
-    if (!DOMAIN_REGEX.test(domain)) {
-      return {
-        success: false,
-        message: '域名格式无效'
-      };
-    }
-
-    // 创建临时文件来存储证书
-    const tmpDir = os.tmpdir();
-    const tmpCertPath = path.join(tmpDir, `${domain}-cert.pem`);
-    const sslTool = getSSLToolPath();
+    const safeDomain = validateRemoteHost(domain, true);
 
     try {
-      // 使用 OpenSSL 获取网站证书
-      const fullOutput = execFileSync(
-        sslTool,
-        ['s_client', '-connect', `${domain}:443`, '-servername', domain, '-showcerts'],
-        { input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
-      );
-      const certMatch = fullOutput.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
-
-      if (!certMatch) {
-        throw new Error('无法从输出中提取证书');
-      }
-
-      // 保存提取的证书
-      fs.writeFileSync(tmpCertPath, certMatch[0], 'utf-8');
-
-      // 检查文件是否存在和大小是否合理
-      const stats = fs.statSync(tmpCertPath);
-      if (stats.size < 10) {
-        throw new Error('获取的证书无效');
-      }
-
-      // 使用execFile解析证书信息（安全，tmpCertPath 是系统临时目录生成的路径）
-      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
-      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
-      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates']);
-      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
+      const { subjectOutput, certText } = await fetchAndParseRemoteCertificate({
+        host: safeDomain,
+        port: 443,
+        servername: safeDomain
+      });
 
       // 解析证书主题信息
       const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
 
       // 解析扩展
       const extensions = parseExtensions(certText);
-
-      // 清理临时文件
-      fs.unlinkSync(tmpCertPath);
 
       return {
         success: true,
@@ -112,21 +61,16 @@ export default defineEventHandler(async (event) => {
     } catch (error: any) {
       console.error('获取证书失败:', error);
 
-      // 清理可能存在的临时文件
-      if (fs.existsSync(tmpCertPath)) {
-        fs.unlinkSync(tmpCertPath);
-      }
-
       return {
         success: false,
         message: `获取证书失败: ${error.message || '未知错误'}`
       };
     }
   } catch (error: any) {
-    console.error('处理请求失败:', error);
+    console.error('处理证书抓取请求失败:', error);
     return {
       success: false,
-      message: '处理请求失败'
+      message: error.message || '处理请求失败'
     };
   }
 });

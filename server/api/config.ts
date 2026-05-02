@@ -2,6 +2,7 @@ import { getConfig, getSSLToolPath, updateConfig } from '../utils/certificate';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
+import { getValidSession, isAuthEnabled } from '../utils/auth';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,6 +17,7 @@ export default defineEventHandler(async (event) => {
 
   // 处理 POST 请求 - 更新配置
   if (event.method === 'POST') {
+    requireSettingsAccess(event);
     try {
       const body = await readBody(event);
       const config = updateConfig(body);
@@ -35,6 +37,7 @@ export default defineEventHandler(async (event) => {
 
   // 处理 PUT 请求 - 测试 OpenSSL 工具路径
   if (event.method === 'PUT') {
+    requireSettingsAccess(event);
     try {
       const body = await readBody(event);
 
@@ -59,7 +62,7 @@ export default defineEventHandler(async (event) => {
 
       // 尝试执行版本命令来测试工具
       try {
-        const { stdout } = await execFileAsync(toolPath, ['version']);
+        const { stdout } = await execFileAsync(toolPath, ['version'], { timeout: 5000, maxBuffer: 1024 * 64 });
         return {
           success: true,
           message: body.path ? `工具路径有效: ${body.path}` : '系统 PATH 中的 OpenSSL 可用',
@@ -69,8 +72,8 @@ export default defineEventHandler(async (event) => {
         return {
           success: false,
           message: body.path
-            ? `工具路径存在但执行失败: ${execError.message}`
-            : `系统 PATH 中未找到 OpenSSL: ${execError.message}`
+            ? `工具路径存在但执行失败: ${safeErrorMessage(execError)}`
+            : `系统 PATH 中未找到 OpenSSL: ${safeErrorMessage(execError)}`
         };
       }
     } catch (error: any) {
@@ -90,4 +93,34 @@ export default defineEventHandler(async (event) => {
 
 function pathIsAbsolute(value: string) {
   return value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value);
+}
+
+function requireSettingsAccess(event: any) {
+  if (process.env.ENABLE_SETTINGS !== 'true') {
+    const message = '系统设置未开放';
+    throw createError({
+      statusCode: 403,
+      statusMessage: message,
+      data: { message }
+    });
+  }
+
+  if (isAuthEnabled() && !getValidSession(event)) {
+    const message = '请先登录';
+    throw createError({
+      statusCode: 401,
+      statusMessage: message,
+      data: { message }
+    });
+  }
+}
+
+function safeErrorMessage(error: any) {
+  if (error?.killed || error?.signal === 'SIGTERM') {
+    return '执行超时';
+  }
+  if (error?.code === 'ENOENT') {
+    return '找不到 OpenSSL 可执行文件';
+  }
+  return 'OpenSSL 执行失败';
 }

@@ -3,6 +3,7 @@ import { createCertificate, createRootCertificate } from '../../utils/certificat
 import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import { validateAndGetId } from '../utils/validate';
 
 export default defineEventHandler(async (event) => {
   try {
@@ -13,22 +14,35 @@ export default defineEventHandler(async (event) => {
     
     for (const field of requiredFields) {
       if (!body[field]) {
+        const message = `缺少必填字段: ${field}`;
         throw createError({
           statusCode: 400,
-          statusMessage: `缺少必填字段: ${field}`
+          statusMessage: message,
+          data: { message }
         });
       }
     }
     
     // 检查是否指定了根证书ID
     if (body.rootCertId) {
-      // 获取根证书信息
-      const rootCertPath = path.join(process.cwd(), 'data', 'root-certificates', `${body.rootCertId}.json`);
-      
-      if (!fs.existsSync(rootCertPath)) {
+      const [rootCertId, idError] = validateAndGetId(body.rootCertId);
+      if (idError) {
+        const message = idError.message;
         throw createError({
           statusCode: 400,
-          statusMessage: `指定的根证书不存在: ${body.rootCertId}`
+          statusMessage: message,
+          data: { message }
+        });
+      }
+      // 获取根证书信息
+      const rootCertPath = path.join(process.cwd(), 'data', 'root-certificates', `${rootCertId}.json`);
+      
+      if (!fs.existsSync(rootCertPath)) {
+        const message = `指定的根证书不存在: ${body.rootCertId}`;
+        throw createError({
+          statusCode: 400,
+          statusMessage: message,
+          data: { message }
         });
       }
       
@@ -37,17 +51,21 @@ export default defineEventHandler(async (event) => {
       
       // 检查算法兼容性：如果选择了SM2算法，必须使用SM2根证书
       if (body.keyAlgorithm === 'sm2' && rootCertInfo.keyAlgorithm !== 'sm2') {
+        const message = '使用SM2算法时必须选择国密SM2根证书';
         throw createError({
           statusCode: 400,
-          statusMessage: `使用SM2算法时必须选择国密SM2根证书`
+          statusMessage: message,
+          data: { message }
         });
       }
       
       // 如果根证书是SM2算法，但当前选择的不是SM2，也要报错
       if (rootCertInfo.keyAlgorithm === 'sm2' && body.keyAlgorithm !== 'sm2') {
+        const message = '国密SM2根证书只能用于签发SM2算法的证书';
         throw createError({
           statusCode: 400,
-          statusMessage: `国密SM2根证书只能用于签发SM2算法的证书`
+          statusMessage: message,
+          data: { message }
         });
       }
     }
@@ -127,11 +145,17 @@ export default defineEventHandler(async (event) => {
       privateKey: result.key
     };
   } catch (error: any) {
+    if (error?.statusCode) {
+      throw error;
+    }
+
     console.error('创建证书失败:', error);
     
+    const message = `创建证书失败: ${error.message}`;
     throw createError({
       statusCode: 500,
-      statusMessage: `创建证书失败: ${error.message}`
+      statusMessage: message,
+      data: { message }
     });
   }
 });

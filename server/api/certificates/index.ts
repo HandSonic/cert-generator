@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createCertificate } from '../../utils/certificate';
+import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
@@ -64,6 +65,12 @@ export default defineEventHandler(async (event) => {
 
       const validityPeriod = parseInt(body.validityPeriod) || 365;
       const keyAlgorithm = body.keyAlgorithm || 'rsa2048';
+      let rootCertId: string | undefined;
+      if (body.rootCertId) {
+        const [validRootCertId, idError] = validateAndGetId(body.rootCertId);
+        if (idError) return idError;
+        rootCertId = validRootCertId;
+      }
 
       // 生成证书（使用根证书签发或自签名）
       await createCertificate({
@@ -75,7 +82,7 @@ export default defineEventHandler(async (event) => {
         state: body.state || '',
         locality: body.locality || '',
         validityPeriod,
-        rootCertId: body.rootCertId || undefined,
+        rootCertId,
         keyAlgorithm,
         extensions: body.extensions
       });
@@ -98,7 +105,7 @@ export default defineEventHandler(async (event) => {
         expiryDate: expiryDate.toISOString(),
         validityPeriod,
         isRootCA: false,
-        signedByRootId: body.rootCertId || null,
+        signedByRootId: rootCertId || null,
         keyAlgorithm
       };
       

@@ -223,7 +223,7 @@ async function renewCertificate(cert: Certificate) {
       toast.add({ title: '证书续期失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '续期证书失败', description: e.message, color: 'error' })
+    toast.add({ title: '续期证书失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -235,12 +235,15 @@ async function deleteCertificate(id: string) {
 async function batchDownload() {
   if (!selectedCerts.value.length) return
   try {
-    const res = await $fetch('/api/certificates/batch-download', {
+    const response = await fetch('/api/certificates/batch-download', {
       method: 'POST',
-      body: { ids: selectedCerts.value },
-      responseType: 'blob'
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: selectedCerts.value })
     })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/zip' })
+    if (!response.ok) {
+      throw new Error(await readApiErrorResponse(response, '批量下载证书失败'))
+    }
+    const blob = await response.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -248,8 +251,8 @@ async function batchDownload() {
     a.click()
     URL.revokeObjectURL(url)
     toast.add({ title: `已成功导出 ${selectedCerts.value.length} 个证书`, color: 'success' })
-  } catch {
-    toast.add({ title: '批量下载证书失败', color: 'error' })
+  } catch (e: any) {
+    toast.add({ title: '批量下载证书失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -263,8 +266,8 @@ async function batchDelete() {
     selectedCerts.value = []
     await fetchCertificates()
     toast.add({ title: `已成功删除 ${count} 个证书`, color: 'success' })
-  } catch {
-    toast.add({ title: '批量删除证书失败', color: 'error' })
+  } catch (e: any) {
+    toast.add({ title: '批量删除证书失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -282,8 +285,8 @@ async function batchRenew() {
     selectedCerts.value = []
     await fetchCertificates()
     toast.add({ title: `已成功续期 ${successCount} 个证书`, color: 'success' })
-  } catch {
-    toast.add({ title: '批量续期证书失败', color: 'error' })
+  } catch (e: any) {
+    toast.add({ title: '批量续期证书失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -319,7 +322,7 @@ async function confirmRenew() {
       toast.add({ title: '证书续期失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '续期证书失败', description: e.message, color: 'error' })
+    toast.add({ title: '续期证书失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -333,8 +336,8 @@ async function confirmDelete() {
     selectedCerts.value = selectedCerts.value.filter(cid => cid !== deleteTargetId.value)
     await fetchCertificates()
     toast.add({ title: '证书已删除', color: 'success' })
-  } catch {
-    toast.add({ title: '删除证书失败', color: 'error' })
+  } catch (e: any) {
+    toast.add({ title: '删除证书失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     deleteModalOpen.value = false
   }

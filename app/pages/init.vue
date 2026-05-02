@@ -16,20 +16,18 @@ async function checkInit() {
 async function initialize() {
   loading.value = true
   try {
-    const res = await fetch('/api/initialization', {
+    const res = await $fetch<{ success: boolean; message?: string }>('/api/initialization', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keyAlgorithm: certType.value === 'sm2' ? 'sm2' : 'rsa2048' })
+      body: { keyAlgorithm: certType.value === 'sm2' ? 'sm2' : 'rsa2048' }
     })
-    if (res.ok) {
+    if (res.success) {
       toast.add({ title: '初始化成功', color: 'success' })
       initialized.value = true
     } else {
-      const err = await res.json()
-      throw new Error(err.statusMessage || '初始化失败')
+      toast.add({ title: '初始化失败', description: res.message || '初始化失败', color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '初始化失败', description: e.message, color: 'error' })
+    toast.add({ title: '初始化失败', description: getApiErrorMessage(e, '初始化失败'), color: 'error' })
   } finally {
     loading.value = false
   }

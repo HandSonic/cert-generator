@@ -2,21 +2,21 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createRootCertificate } from '../../utils/certificate';
+import { validateAndGetId } from '../utils/validate';
 
 export default defineEventHandler(async (event) => {
   try {
     // 解析请求体
     const { rootCertId, validityPeriod, keyAlgorithm } = await readBody(event);
     
-    if (!rootCertId) {
-      return { success: false, message: '缺少根证书ID' };
-    }
+    const [validRootCertId, idError] = validateAndGetId(rootCertId);
+    if (idError) return idError;
     
     // 确保有效期是数字
     const days = parseInt(validityPeriod) || 3650; // 默认10年
     
     // 根证书JSON文件路径
-    const jsonFilePath = path.join(process.cwd(), 'data', 'root-certificates', `${rootCertId}.json`);
+    const jsonFilePath = path.join(process.cwd(), 'data', 'root-certificates', `${validRootCertId}.json`);
     
     // 检查原根证书是否存在
     if (!fs.existsSync(jsonFilePath)) {
@@ -73,7 +73,7 @@ export default defineEventHandler(async (event) => {
       expiryDate: expiryDate.toISOString(),
       validityPeriod: days,
       isRootCA: true,
-      renewedFromId: rootCertId,
+      renewedFromId: validRootCertId,
       keyAlgorithm: useKeyAlgorithm,
       // 只有在原证书是默认证书时才继承默认标记
       isDefault: originalCertInfo.isDefault || false
@@ -104,4 +104,4 @@ export default defineEventHandler(async (event) => {
       message: `根证书续期失败: ${error.message}`
     };
   }
-}); 
+});

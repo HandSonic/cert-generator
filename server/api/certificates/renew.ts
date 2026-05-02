@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createCertificate } from '../../utils/certificate';
+import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
@@ -18,15 +19,11 @@ export default defineEventHandler(async (event) => {
     const body = await readBody(event);
     
     // 验证必填字段
-    if (!body.certId) {
-      return { 
-        success: false, 
-        message: '缺少证书ID' 
-      };
-    }
+    const [certId, idError] = validateAndGetId(body.certId);
+    if (idError) return idError;
     
     // 获取原证书信息
-    const jsonFilePath = path.join(CERTS_DIR, `${body.certId}.json`);
+    const jsonFilePath = path.join(CERTS_DIR, `${certId}.json`);
     
     if (!fs.existsSync(jsonFilePath)) {
       return { 
@@ -84,7 +81,7 @@ export default defineEventHandler(async (event) => {
       signedByRootId: inheritedRootCertId,
       keyAlgorithm,
       extensions: originalCert.extensions || {},
-      renewedFromId: body.certId // 记录原证书ID
+      renewedFromId: certId // 记录原证书ID
     };
     
     // 保存证书信息到JSON文件
@@ -105,4 +102,4 @@ export default defineEventHandler(async (event) => {
       message: '证书续期失败: ' + error.message 
     };
   }
-}); 
+});

@@ -4,6 +4,7 @@ import { importRootCertificate } from '../../utils/certificate';
 
 // 存储根证书的目录
 const ROOT_CERTS_DIR = path.join(process.cwd(), 'data', 'root-certificates');
+const MAX_IMPORT_BYTES = 1024 * 1024 * 2;
 
 export default defineEventHandler(async (event) => {
   if (event.method !== 'POST') {
@@ -65,6 +66,13 @@ export default defineEventHandler(async (event) => {
       };
     }
 
+    if (certData.length > MAX_IMPORT_BYTES || keyData.length > MAX_IMPORT_BYTES) {
+      return {
+        success: false,
+        message: '证书和私钥文件均不能超过 2MB'
+      };
+    }
+
     // 导入根证书
     const rootCert = await importRootCertificate(certData, keyData);
     
@@ -101,4 +109,4 @@ export default defineEventHandler(async (event) => {
       message: '导入根证书失败: ' + error.message 
     };
   }
-}); 
+});

@@ -84,8 +84,8 @@ async function fetchCertificate() {
   try {
     const res = await $fetch<{ success: boolean; certificate: any }>(`/api/certificates/${id.value}`)
     if (res.success) certificate.value = res.certificate
-  } catch {
-    toast.add({ title: '获取证书详情失败', color: 'error' })
+  } catch (e: any) {
+    toast.add({ title: '获取证书详情失败', description: getApiErrorMessage(e), color: 'error' })
   } finally { loading.value = false }
 }
 
@@ -102,7 +102,7 @@ async function confirmDelete() {
     toast.add({ title: '证书已删除', color: 'success' })
     deleteModalOpen.value = false
     navigateTo('/manage')
-  } catch { toast.add({ title: '删除证书失败', color: 'error' }) }
+  } catch (e: any) { toast.add({ title: '删除证书失败', description: getApiErrorMessage(e), color: 'error' }) }
 }
 
 onMounted(fetchCertificate)

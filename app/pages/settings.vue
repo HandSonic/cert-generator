@@ -61,7 +61,7 @@ async function fetchConfig() {
     const cfg = data.config || {}
     config.opensslPath = cfg.opensslPath || ''
   } catch (e: any) {
-    toast.add({ title: '获取配置失败', description: e.message, color: 'error' })
+    toast.add({ title: '获取配置失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     loading.value = false
   }
@@ -73,7 +73,7 @@ async function fetchAuthStatus() {
     Object.assign(auth, data.auth)
     userForm.username = auth.username || ''
   } catch (e: any) {
-    toast.add({ title: '获取账号状态失败', description: e.message, color: 'error' })
+    toast.add({ title: '获取账号状态失败', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -86,7 +86,7 @@ async function saveConfig() {
     })
     toast.add({ title: '设置已保存', color: 'success' })
   } catch (e: any) {
-    toast.add({ title: '保存配置失败', description: e.message, color: 'error' })
+    toast.add({ title: '保存配置失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     loading.value = false
   }
@@ -102,12 +102,22 @@ async function testOpenSSL() {
     })
     testResult.value = { success: data?.success, message: data?.message, version: data?.version }
   } catch (e: any) {
-    testResult.value = { success: false, message: `测试失败: ${e.message}` }
+    testResult.value = { success: false, message: `测试失败: ${getApiErrorMessage(e)}` }
   }
 }
 
 async function saveLocalUser() {
   if (auth.envManaged) return
+  if (!userForm.username.trim()) {
+    toast.add({ title: '用户名不能为空', color: 'error' })
+    return
+  }
+
+  if (!userForm.password || userForm.password.length < 6) {
+    toast.add({ title: '密码长度至少需要 6 位', color: 'error' })
+    return
+  }
+
   if (userForm.password !== userForm.confirmPassword) {
     toast.add({ title: '两次输入的密码不一致', color: 'error' })
     return
@@ -129,7 +139,7 @@ async function saveLocalUser() {
     userForm.confirmPassword = ''
     toast.add({ title: '管理员账号已保存', color: 'success' })
   } catch (e: any) {
-    toast.add({ title: '保存账号失败', description: e.message, color: 'error' })
+    toast.add({ title: '保存账号失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     authSaving.value = false
   }
@@ -149,7 +159,7 @@ async function deleteLocalUser() {
     userForm.confirmPassword = ''
     toast.add({ title: '本地管理员账号已删除', color: 'success' })
   } catch (e: any) {
-    toast.add({ title: '删除账号失败', description: e.message, color: 'error' })
+    toast.add({ title: '删除账号失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     authDeleting.value = false
   }

@@ -68,32 +68,58 @@ function isSM2Algorithm(algo?: string) {
   return (algo || '').toLowerCase() === 'sm2'
 }
 
+const selectedRootCertificate = computed(() => rootCertificates.value.find(root => root.id === formData.rootCertId))
+
 const compatibleRootCertificates = computed(() => {
+  if (selectedRootCertificate.value && formData.rootCertId !== 'self-signed') {
+    const selectedRootUsesSM2 = isSM2Algorithm(selectedRootCertificate.value.keyAlgorithm)
+    return rootCertificates.value.filter(root => isSM2Algorithm(root.keyAlgorithm) === selectedRootUsesSM2)
+  }
+
   const subjectUsesSM2 = isSM2Algorithm(formData.keyAlgorithm)
   return rootCertificates.value.filter(root => isSM2Algorithm(root.keyAlgorithm) === subjectUsesSM2)
 })
 
 const rootCertOptions = computed(() => [
   { label: '自签名证书', value: 'self-signed' },
-  ...compatibleRootCertificates.value.map(r => ({ label: `${r.commonName}${r.isDefault ? ' (默认)' : ''}`, value: r.id }))
+  ...rootCertificates.value.map(r => ({ label: `${r.commonName}${r.isDefault ? ' (默认)' : ''}`, value: r.id }))
 ])
 
-const selectedRootCertificate = computed(() => rootCertificates.value.find(root => root.id === formData.rootCertId))
+const availableKeyAlgorithmOptions = computed(() => {
+  if (!selectedRootCertificate.value || formData.rootCertId === 'self-signed') {
+    return keyAlgorithmOptions
+  }
+
+  const selectedRootUsesSM2 = isSM2Algorithm(selectedRootCertificate.value.keyAlgorithm)
+  return keyAlgorithmOptions.filter(option => isSM2Algorithm(option.value) === selectedRootUsesSM2)
+})
+
 const gmCompatibilityHint = computed(() => (
-  isSM2Algorithm(formData.keyAlgorithm)
+  selectedRootCertificate.value && isSM2Algorithm(selectedRootCertificate.value.keyAlgorithm)
+    ? '国密要求：SM2 根证书只能签发 SM2 证书'
+    : isSM2Algorithm(formData.keyAlgorithm)
     ? '国密要求：SM2 证书只能由 SM2 根证书签发'
-    : '国密要求：SM2 根证书只能签发 SM2 证书'
+    : '选择用于签发证书的根证书，或创建自签名证书'
 ))
+
+watch(
+  () => formData.rootCertId,
+  () => {
+    if (!selectedRootCertificate.value || formData.rootCertId === 'self-signed') return
+
+    if (isSM2Algorithm(selectedRootCertificate.value.keyAlgorithm)) {
+      formData.keyAlgorithm = 'sm2'
+    } else if (isSM2Algorithm(formData.keyAlgorithm)) {
+      formData.keyAlgorithm = 'rsa2048'
+    }
+  }
+)
 
 watch(
   () => formData.keyAlgorithm,
   () => {
-    if (formData.rootCertId === 'self-signed') return
-    if (!compatibleRootCertificates.value.some(root => root.id === formData.rootCertId)) {
-      formData.rootCertId = compatibleRootCertificates.value.find(root => root.isDefault)?.id
-        || compatibleRootCertificates.value[0]?.id
-        || 'self-signed'
-    }
+    if (availableKeyAlgorithmOptions.value.some(option => option.value === formData.keyAlgorithm)) return
+    formData.keyAlgorithm = availableKeyAlgorithmOptions.value[0]?.value || 'rsa2048'
   }
 )
 
@@ -165,7 +191,7 @@ async function fetchCertificateInfo() {
       fetchError.value = res.message || '获取失败'
     }
   } catch (e: any) {
-    fetchError.value = e.message || '获取证书信息时出错'
+    fetchError.value = getApiErrorMessage(e, '获取证书信息时出错')
   } finally {
     fetchingCertInfo.value = false
   }
@@ -204,7 +230,7 @@ async function generateCertificate() {
       toast.add({ title: '生成证书失败', description: res.message, color: 'error' })
     }
   } catch (e: any) {
-    toast.add({ title: '生成证书时出错', description: e.message, color: 'error' })
+    toast.add({ title: '生成证书时出错', description: getApiErrorMessage(e), color: 'error' })
   }
 }
 
@@ -246,7 +272,7 @@ onMounted(fetchRootCertificates)
         </UFormField>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="keyAlgorithmOptions" /></UFormField>
+          <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="availableKeyAlgorithmOptions" /></UFormField>
           <UFormField label="通用名称 (CN)"><UInput v-model="formData.commonName" placeholder="example.com" /></UFormField>
           <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." /></UFormField>
           <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="IT Department" /></UFormField>

@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createCertificate } from '../../utils/certificate';
+import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
@@ -37,6 +38,12 @@ export default defineEventHandler(async (event) => {
     
     // 生成唯一ID
     const id = randomUUID();
+    let validRootCertId: string | undefined;
+    if (rootCertId) {
+      const [parsedRootCertId, idError] = validateAndGetId(rootCertId);
+      if (idError) return idError;
+      validRootCertId = parsedRootCertId;
+    }
     
     // 创建证书
     const certOptions = {
@@ -48,7 +55,7 @@ export default defineEventHandler(async (event) => {
       state: state || '',
       locality: locality || '',
       validityPeriod: validityPeriod || 365,
-      rootCertId: rootCertId || undefined,
+      rootCertId: validRootCertId,
       keyAlgorithm: keyAlgorithm || 'rsa2048',
       extensions
     };
@@ -71,7 +78,7 @@ export default defineEventHandler(async (event) => {
       createdAt: now.toISOString(),
       expiryDate: expiryDate.toISOString(),
       validityPeriod: validityPeriod || 365,
-      signedByRootId: rootCertId || null,
+      signedByRootId: validRootCertId || null,
       keyAlgorithm: keyAlgorithm || 'rsa2048',
       extensions: extensions || {}
     };
@@ -94,4 +101,4 @@ export default defineEventHandler(async (event) => {
       message: `证书创建失败: ${error.message}`
     };
   }
-}); 
+});

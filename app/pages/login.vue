@@ -28,7 +28,7 @@ async function checkStatus() {
       await navigateTo(redirectTo.value)
     }
   } catch (e: any) {
-    toast.add({ title: '获取登录状态失败', description: e.message, color: 'error' })
+    toast.add({ title: '获取登录状态失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     checking.value = false
   }
@@ -47,7 +47,7 @@ async function login() {
     toast.add({ title: '登录成功', color: 'success' })
     await navigateTo(redirectTo.value)
   } catch (e: any) {
-    toast.add({ title: '登录失败', description: e.message, color: 'error' })
+    toast.add({ title: '登录失败', description: getApiErrorMessage(e), color: 'error' })
   } finally {
     loading.value = false
   }

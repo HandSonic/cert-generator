@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { convertCertificate } from '../../../../utils/certificate';
+import { safeAttachmentFilename } from '../../../../utils/http';
 import { validateAndGetId } from '../../../utils/validate';
 
 // 支持的下载格式
@@ -67,7 +68,7 @@ export default defineEventHandler(async (event) => {
 
     // 设置响应头
     setResponseHeader(event, 'Content-Type', FORMAT_MIME_TYPES[format]);
-    setResponseHeader(event, 'Content-Disposition', `attachment; filename="${certInfo.commonName}${FORMAT_EXTENSIONS[format]}"`);
+    setResponseHeader(event, 'Content-Disposition', `attachment; filename="${safeAttachmentFilename(certInfo.commonName, id)}${FORMAT_EXTENSIONS[format]}"`);
 
     // 如果是PKCS12/PFX格式，在响应头中返回密码
     if (password) {
@@ -83,4 +84,4 @@ export default defineEventHandler(async (event) => {
       message: `转换证书失败: ${error.message}` 
     };
   }
-}); 
+});

@@ -1,0 +1,257 @@
+import { spawn } from 'child_process';
+import { randomUUID } from 'crypto';
+import { promises as dns } from 'dns';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { getSSLToolPath } from './certificate';
+
+const FETCH_TIMEOUT_MS = 10000;
+const PARSE_TIMEOUT_MS = 5000;
+const MAX_OUTPUT_BYTES = 1024 * 1024;
+const HOST_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
+const DOMAIN_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+
+export interface RemoteCertificateInfo {
+  subjectOutput: string;
+  issuerOutput: string;
+  datesOutput: string;
+  certText: string;
+}
+
+interface VerifiedRemoteTarget {
+  connectHost: string;
+  servername?: string;
+}
+
+function isIPv4(value: string) {
+  const parts = value.split('.');
+  return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+}
+
+function isBlockedIPv4(value: string) {
+  if (!isIPv4(value)) {
+    return false;
+  }
+
+  const [a, b, c, d] = value.split('.').map(Number);
+  return a === 0
+    || a === 10
+    || a === 127
+    || a === 169 && b === 254
+    || a === 172 && b >= 16 && b <= 31
+    || a === 192 && b === 0 && (c !== 0 || d !== 9 && d !== 10)
+    || a === 192 && b === 0 && c === 2
+    || a === 192 && b === 88 && c === 99
+    || a === 192 && b === 168
+    || a >= 224
+    || a === 100 && b >= 64 && b <= 127
+    || a === 198 && (b === 18 || b === 19)
+    || a === 198 && b === 51 && c === 100
+    || a === 203 && b === 0 && c === 113;
+}
+
+function normalizeIPv6(value: string) {
+  return value.toLowerCase().replace(/^\[|\]$/g, '');
+}
+
+function isBlockedIPv6(value: string) {
+  const ip = normalizeIPv6(value);
+  return ip === '::1'
+    || ip === '::'
+    || ip.startsWith('fc')
+    || ip.startsWith('fd')
+    || ip.startsWith('fe8')
+    || ip.startsWith('fe9')
+    || ip.startsWith('fea')
+    || ip.startsWith('feb')
+    || ip.startsWith('fec')
+    || ip.startsWith('fed')
+    || ip.startsWith('fee')
+    || ip.startsWith('fef')
+    || ip.startsWith('ff')
+    || ip.startsWith('100:')
+    || ip.startsWith('2001:db8:')
+    || ip.startsWith('2002:')
+    || ip.includes(':127.')
+    || ip.includes(':10.')
+    || ip.includes(':192.168.')
+    || /^::ffff:(.+)$/.test(ip) && isBlockedIPv4(ip.replace(/^::ffff:/, ''));
+}
+
+function assertAllowedAddress(address: string) {
+  if (isBlockedIPv4(address) || isBlockedIPv6(address)) {
+    throw new Error('目标地址属于本机、私网或保留地址，已拒绝访问');
+  }
+}
+
+export function validateRemoteHost(host: unknown, requireDomain = false) {
+  const value = typeof host === 'string' ? host.trim().toLowerCase() : '';
+  if (!value) {
+    throw new Error('主机地址不能为空');
+  }
+
+  if (value.length > 253 || value === 'localhost') {
+    throw new Error('主机地址格式无效');
+  }
+
+  const valid = requireDomain ? DOMAIN_REGEX.test(value) : HOST_REGEX.test(value) || isIPv4(value);
+  if (!valid) {
+    throw new Error('主机地址格式无效');
+  }
+
+  if (isBlockedIPv4(value) || isBlockedIPv6(value)) {
+    throw new Error('目标地址属于本机、私网或保留地址，已拒绝访问');
+  }
+
+  return value;
+}
+
+export function validateRemotePort(port: unknown, defaultPort = 443) {
+  const value = port === undefined || port === null || port === '' ? defaultPort : Number(port);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new Error('端口必须是 1 到 65535 之间的整数');
+  }
+  return value;
+}
+
+export async function resolvePublicRemoteTarget(host: string): Promise<VerifiedRemoteTarget> {
+  if (isIPv4(host)) {
+    assertAllowedAddress(host);
+    return { connectHost: host };
+  }
+
+  const records = await dns.lookup(host, { all: true, verbatim: true });
+  if (!records.length) {
+    throw new Error('无法解析目标主机');
+  }
+
+  records.forEach(record => assertAllowedAddress(record.address));
+  return {
+    connectHost: records[0]!.address,
+    servername: host
+  };
+}
+
+export async function assertPublicRemoteTarget(host: string) {
+  await resolvePublicRemoteTarget(host);
+}
+
+async function runOpenSSL(args: string[], input = '', timeout = PARSE_TIMEOUT_MS) {
+  return await new Promise<string>((resolve, reject) => {
+    const child = spawn(getSSLToolPath(), args, {
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      fail(new Error('OpenSSL 执行超时'));
+    }, timeout);
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    function fail(error: Error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    }
+
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString('utf8');
+      if (Buffer.byteLength(stdout, 'utf8') > MAX_OUTPUT_BYTES) {
+        child.kill('SIGTERM');
+        fail(new Error('OpenSSL 输出过大'));
+      }
+    });
+
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString('utf8');
+      if (Buffer.byteLength(stderr, 'utf8') > MAX_OUTPUT_BYTES) {
+        child.kill('SIGTERM');
+        fail(new Error('OpenSSL 错误输出过大'));
+      }
+    });
+
+    child.on('error', error => fail(error));
+    child.on('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve(stdout);
+      } else {
+        reject(new Error(stderr.trim() || `OpenSSL 执行失败，退出码 ${code}`));
+      }
+    });
+
+    child.stdin.end(input);
+  });
+}
+
+export async function fetchRemoteCertificatePem(options: {
+  host: string;
+  port: number;
+  servername?: string;
+  starttls?: string;
+  input?: string;
+}) {
+  const target = await resolvePublicRemoteTarget(options.host);
+  const servername = options.servername || target.servername;
+
+  const args = ['s_client', '-connect', `${target.connectHost}:${options.port}`, '-showcerts'];
+  if (servername) {
+    args.push('-servername', servername);
+  }
+  if (options.starttls) {
+    args.push('-starttls', options.starttls);
+  }
+
+  const output = await runOpenSSL(args, options.input || '', FETCH_TIMEOUT_MS);
+  const certMatch = output.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
+  if (!certMatch) {
+    throw new Error('无法从输出中提取证书');
+  }
+
+  return certMatch[0];
+}
+
+export async function parseRemoteCertificatePem(pem: string): Promise<RemoteCertificateInfo> {
+  const tmpCertPath = path.join(os.tmpdir(), `cert-generator-${randomUUID()}.pem`);
+  try {
+    fs.writeFileSync(tmpCertPath, pem, { encoding: 'utf8', mode: 0o600 });
+    const stats = fs.statSync(tmpCertPath);
+    if (stats.size < 10 || stats.size > MAX_OUTPUT_BYTES) {
+      throw new Error('获取的证书无效');
+    }
+
+    const [subjectOutput, issuerOutput, datesOutput, certText] = await Promise.all([
+      runOpenSSL(['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']),
+      runOpenSSL(['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']),
+      runOpenSSL(['x509', '-in', tmpCertPath, '-noout', '-dates']),
+      runOpenSSL(['x509', '-in', tmpCertPath, '-noout', '-text'])
+    ]);
+
+    return { subjectOutput, issuerOutput, datesOutput, certText };
+  } finally {
+    try {
+      if (fs.existsSync(tmpCertPath)) {
+        fs.unlinkSync(tmpCertPath);
+      }
+    } catch {
+      // ignore cleanup failure
+    }
+  }
+}
+
+export async function fetchAndParseRemoteCertificate(options: {
+  host: string;
+  port: number;
+  servername?: string;
+  starttls?: string;
+  input?: string;
+}) {
+  const pem = await fetchRemoteCertificatePem(options);
+  return parseRemoteCertificatePem(pem);
+}

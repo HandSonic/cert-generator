@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { safeAttachmentFilename } from '../../../utils/http';
 import { validateAndGetId } from '../../utils/validate';
 
 export default defineEventHandler(async (event) => {
@@ -32,7 +33,7 @@ export default defineEventHandler(async (event) => {
     
     // 设置响应头
     setResponseHeader(event, 'Content-Type', 'application/x-pem-file');
-    setResponseHeader(event, 'Content-Disposition', `attachment; filename="root-${commonName}-${id}.key"`);
+    setResponseHeader(event, 'Content-Disposition', `attachment; filename="root-${safeAttachmentFilename(commonName, id)}-${id}.key"`);
     
     return keyData;
   } catch (error: any) {
@@ -42,4 +43,4 @@ export default defineEventHandler(async (event) => {
       message: `下载根证书私钥失败: ${error.message}` 
     };
   }
-}); 
+});

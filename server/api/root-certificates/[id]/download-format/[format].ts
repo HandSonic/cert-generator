@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { convertCertificate } from '../../../../utils/certificate';
+import { safeAttachmentFilename } from '../../../../utils/http';
 import { validateAndGetId } from '../../../utils/validate';
 
 // 支持的下载格式
@@ -67,7 +68,7 @@ export default defineEventHandler(async (event) => {
 
     // 设置响应头，确保正确的内容类型和文件名
     setHeader(event, 'Content-Type', FORMAT_MIME_TYPES[format]);
-    setHeader(event, 'Content-Disposition', `attachment; filename="root-${certInfo.commonName}${FORMAT_EXTENSIONS[format]}"`);
+    setHeader(event, 'Content-Disposition', `attachment; filename="root-${safeAttachmentFilename(certInfo.commonName, id)}${FORMAT_EXTENSIONS[format]}"`);
 
     // 如果是PKCS12/PFX格式，在响应头中返回密码
     if (password) {
@@ -86,4 +87,4 @@ export default defineEventHandler(async (event) => {
       message: `转换根证书失败: ${error.message}` 
     };
   }
-}); 
+});

@@ -4,10 +4,12 @@ import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { createHash } from 'crypto';
+import { randomUUID } from 'crypto';
 import { getSSLToolPath } from '../../utils/certificate';
 
 const execFileAsync = promisify(execFile);
+const OPENSSL_PARSE_OPTIONS = { timeout: 5000, maxBuffer: 1024 * 1024 * 4 };
+const MAX_CERT_CONTENT_BYTES = 1024 * 1024 * 2;
 
 interface CertificateSubjectInfo {
   commonName: string;
@@ -57,31 +59,37 @@ export default defineEventHandler(async (event) => {
         message: '无效的证书格式，请确保包含BEGIN CERTIFICATE和END CERTIFICATE标记'
       };
     }
+
+    if (Buffer.byteLength(certContent, 'utf8') > MAX_CERT_CONTENT_BYTES) {
+      return {
+        success: false,
+        message: '证书内容不能超过 2MB'
+      };
+    }
     
     // 创建临时文件来存储证书
     const tmpDir = os.tmpdir();
-    const certHash = createHash('md5').update(certContent).digest('hex');
-    const tmpCertPath = path.join(tmpDir, `cert-${certHash}.pem`);
+    const tmpCertPath = path.join(tmpDir, `cert-generator-${randomUUID()}.pem`);
     const sslTool = getSSLToolPath();
     
     try {
       // 将证书内容写入临时文件
-      fs.writeFileSync(tmpCertPath, certContent, 'utf-8');
+      fs.writeFileSync(tmpCertPath, certContent, { encoding: 'utf-8', mode: 0o600 });
       
       // 检查是否是有效的证书
       try {
-        await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
+        await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text'], OPENSSL_PARSE_OPTIONS);
       } catch (error) {
         throw new Error('证书格式无效');
       }
 
       // 使用 OpenSSL 解析证书信息
-      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
-      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
-      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates']);
+      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253'], OPENSSL_PARSE_OPTIONS);
+      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253'], OPENSSL_PARSE_OPTIONS);
+      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates'], OPENSSL_PARSE_OPTIONS);
 
       // 获取完整的证书文本（不使用grep）
-      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
+      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text'], OPENSSL_PARSE_OPTIONS);
       
       // 解析证书主题信息
       const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());

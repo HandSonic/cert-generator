@@ -70,7 +70,7 @@ async function parseCertificate() {
       error.value = res.message || '解析失败'
     }
   } catch (e: any) {
-    error.value = e.message || '解析证书时出错'
+    error.value = getApiErrorMessage(e, '解析证书时出错')
   } finally {
     isLoading.value = false
   }

@@ -1,15 +1,6 @@
-import { defineEventHandler, readBody } from 'h3';
-import { execFile, execFileSync } from 'child_process';
-import { promisify } from 'util';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
-import { getSSLToolPath } from '../../utils/certificate';
-
-const execFileAsync = promisify(execFile);
+import { fetchAndParseRemoteCertificate, validateRemoteHost } from '../../utils/remote-cert-fetch';
 
 // 合法主机名正则（防止命令注入）
-const HOST_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 
 interface CertificateSubjectInfo {
   commonName: string;
@@ -77,20 +68,7 @@ export default defineEventHandler(async (event) => {
   try {
     const { host, protocol } = await readBody<RequestBody>(event);
 
-    if (!host) {
-      return {
-        success: false,
-        message: '主机地址不能为空'
-      };
-    }
-
-    // 验证主机名格式，防止命令注入
-    if (!HOST_REGEX.test(host)) {
-      return {
-        success: false,
-        message: '主机地址格式无效'
-      };
-    }
+    const safeHost = validateRemoteHost(host);
 
     if (!protocol || !PROTOCOL_CONFIG[protocol]) {
       return {
@@ -101,47 +79,20 @@ export default defineEventHandler(async (event) => {
 
     const { port, commands } = PROTOCOL_CONFIG[protocol];
 
-    // 创建临时文件
-    const tmpDir = os.tmpdir();
-    const tmpCertPath = path.join(tmpDir, `${host}-${protocol}-cert.pem`);
-    const sslTool = getSSLToolPath();
-
     try {
-      // 使用 OpenSSL 获取 STARTTLS 证书
-      const fullOutput = execFileSync(
-        sslTool,
-        ['s_client', '-connect', `${host}:${port}`, '-starttls', protocol, '-showcerts'],
-        { input: commands.join('\n') + '\n', encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
-      );
-      const certMatch = fullOutput.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
-
-      if (!certMatch) {
-        throw new Error('无法从输出中提取证书');
-      }
-
-      // 保存提取的证书
-      fs.writeFileSync(tmpCertPath, certMatch[0], 'utf-8');
-
-      // 检查文件是否存在和大小是否合理
-      const stats = fs.statSync(tmpCertPath);
-      if (stats.size < 10) {
-        throw new Error('获取的证书无效');
-      }
-
-      // 使用execFile解析证书信息
-      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
-      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
-      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates']);
-      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
+      const { subjectOutput, certText } = await fetchAndParseRemoteCertificate({
+        host: safeHost,
+        port,
+        servername: safeHost,
+        starttls: protocol,
+        input: commands.join('\n') + '\n'
+      });
 
       // 解析证书主题信息
       const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
 
       // 解析扩展
       const extensions = parseExtensions(certText);
-
-      // 清理临时文件
-      fs.unlinkSync(tmpCertPath);
 
       return {
         success: true,
@@ -153,21 +104,16 @@ export default defineEventHandler(async (event) => {
     } catch (error: any) {
       console.error('获取STARTTLS证书失败:', error);
 
-      // 清理可能存在的临时文件
-      if (fs.existsSync(tmpCertPath)) {
-        fs.unlinkSync(tmpCertPath);
-      }
-
       return {
         success: false,
         message: `获取STARTTLS证书失败: ${error.message || '未知错误'}`
       };
     }
   } catch (error: any) {
-    console.error('处理请求失败:', error);
+    console.error('处理STARTTLS证书抓取请求失败:', error);
     return {
       success: false,
-      message: '处理请求失败'
+      message: error.message || '处理请求失败'
     };
   }
 });
