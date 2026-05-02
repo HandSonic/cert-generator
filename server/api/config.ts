@@ -2,7 +2,7 @@ import { getConfig, getSSLToolPath, updateConfig } from '../utils/certificate';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
-import { getValidSession, isAuthEnabled } from '../utils/auth';
+import { requireSettingsAccess } from '../utils/settings-access';
 
 const execFileAsync = promisify(execFile);
 
@@ -93,26 +93,6 @@ export default defineEventHandler(async (event) => {
 
 function pathIsAbsolute(value: string) {
   return value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value);
-}
-
-function requireSettingsAccess(event: any) {
-  if (process.env.ENABLE_SETTINGS !== 'true') {
-    const message = '系统设置未开放';
-    throw createError({
-      statusCode: 403,
-      statusMessage: message,
-      data: { message }
-    });
-  }
-
-  if (isAuthEnabled() && !getValidSession(event)) {
-    const message = '请先登录';
-    throw createError({
-      statusCode: 401,
-      statusMessage: message,
-      data: { message }
-    });
-  }
 }
 
 function safeErrorMessage(error: any) {

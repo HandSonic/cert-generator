@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
 import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
@@ -27,7 +28,7 @@ export default defineEventHandler(async (event) => {
   if (event.method === 'GET') {
     try {
       const fileContent = fs.readFileSync(jsonFilePath, 'utf-8');
-      const certificate = JSON.parse(fileContent);
+      const certificate = sanitizeCertificateMetadata(JSON.parse(fileContent));
 
       // 读取证书文件内容
       if (fs.existsSync(certFilePath)) {
@@ -81,4 +82,4 @@ export default defineEventHandler(async (event) => {
     success: false,
     message: '不支持的请求方法'
   };
-}); 
+});

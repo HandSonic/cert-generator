@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
 import { validateAndGetId } from '../utils/validate';
 
 // 存储根证书的目录
@@ -25,7 +26,7 @@ export default defineEventHandler(async (event) => {
   }
   
   // 读取证书信息
-  const certInfo = JSON.parse(fs.readFileSync(jsonFilePath, 'utf-8'));
+  const certInfo = sanitizeCertificateMetadata(JSON.parse(fs.readFileSync(jsonFilePath, 'utf-8')));
   
   // 检查是否为默认根证书（不允许删除）
   if (certInfo.isDefault && event.method === 'DELETE') {

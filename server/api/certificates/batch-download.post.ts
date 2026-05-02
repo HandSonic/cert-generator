@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import JSZip from 'jszip'
+import { serializeSanitizedCertificateMetadata } from '../../utils/cert-metadata'
 import { UUID_REGEX } from '../utils/validate'
 
 // 存储证书的目录
@@ -46,7 +47,7 @@ export default defineEventHandler(async (event) => {
         zip.file(`certificate-${id}.key`, fs.readFileSync(keyPath))
       }
       if (fs.existsSync(jsonPath)) {
-        zip.file(`certificate-${id}.json`, fs.readFileSync(jsonPath))
+        zip.file(`certificate-${id}.json`, serializeSanitizedCertificateMetadata(JSON.parse(fs.readFileSync(jsonPath, 'utf-8'))))
       }
     }
 

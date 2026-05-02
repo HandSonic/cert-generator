@@ -29,26 +29,33 @@ function isIPv4(value: string) {
   return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
 }
 
+function isIPv4InRange(parts: number[], first: number, second?: number, third?: number) {
+  return parts[0] === first
+    && (typeof second === 'undefined' || parts[1] === second)
+    && (typeof third === 'undefined' || parts[2] === third);
+}
+
 function isBlockedIPv4(value: string) {
   if (!isIPv4(value)) {
     return false;
   }
 
-  const [a, b, c, d] = value.split('.').map(Number);
-  return a === 0
-    || a === 10
-    || a === 127
-    || a === 169 && b === 254
-    || a === 172 && b >= 16 && b <= 31
-    || a === 192 && b === 0 && (c !== 0 || d !== 9 && d !== 10)
-    || a === 192 && b === 0 && c === 2
-    || a === 192 && b === 88 && c === 99
-    || a === 192 && b === 168
-    || a >= 224
-    || a === 100 && b >= 64 && b <= 127
-    || a === 198 && (b === 18 || b === 19)
-    || a === 198 && b === 51 && c === 100
-    || a === 203 && b === 0 && c === 113;
+  const parts = value.split('.').map(Number);
+  const [a, b] = parts;
+  return isIPv4InRange(parts, 0)
+    || isIPv4InRange(parts, 10)
+    || isIPv4InRange(parts, 127)
+    || isIPv4InRange(parts, 169, 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || isIPv4InRange(parts, 192, 0, 0)
+    || isIPv4InRange(parts, 192, 0, 2)
+    || isIPv4InRange(parts, 192, 88, 99)
+    || isIPv4InRange(parts, 192, 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 198 && (b === 18 || b === 19))
+    || isIPv4InRange(parts, 198, 51, 100)
+    || isIPv4InRange(parts, 203, 0, 113)
+    || a >= 224;
 }
 
 function normalizeIPv6(value: string) {

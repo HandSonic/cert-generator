@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createCertificate } from '../../utils/certificate';
+import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
 import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
@@ -32,7 +33,7 @@ export default defineEventHandler(async (event) => {
         const filePath = path.join(CERTS_DIR, file);
         const fileContent = fs.readFileSync(filePath, 'utf-8');
         const certificate = JSON.parse(fileContent);
-        certificates.push(certificate);
+        certificates.push(sanitizeCertificateMetadata(certificate));
       }
       
       return { 

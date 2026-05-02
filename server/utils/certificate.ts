@@ -4,6 +4,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID, randomBytes } from 'crypto';
 import { getPublicConfig, getResolvedOpenSSLPath, updateOpenSSLConfig } from './app-config';
+import { sanitizeCertificateMetadata } from './cert-metadata';
 
 const execFileAsync = promisify(execFile);
 
@@ -142,6 +143,24 @@ function normalizeValidityPeriod(value: unknown): number {
   return days;
 }
 
+function normalizeBoolean(value: unknown, field: string): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
+    }
+    if (normalized === 'false') {
+      return false;
+    }
+  }
+
+  throw new Error(`${field} 必须是布尔值 true 或 false`);
+}
+
 function normalizeCountry(value: unknown): string {
   const country = toCleanString(value, '国家代码', 2).toUpperCase();
   if (country && !/^[A-Z]{2}$/.test(country)) {
@@ -229,12 +248,15 @@ function normalizeExtensions(raw: any, isRoot: boolean): CertificateExtensions |
   }
 
   if (raw.basicConstraints && typeof raw.basicConstraints === 'object') {
-    const ca = Boolean(raw.basicConstraints.ca);
+    const rawCa = raw.basicConstraints.ca;
+    const ca = rawCa === undefined || rawCa === null || rawCa === ''
+      ? false
+      : normalizeBoolean(rawCa, '基本约束 CA');
     const rawPathLen = raw.basicConstraints.pathLength ?? raw.basicConstraints.pathLenConstraint;
     const basicConstraints: CertificateExtensions['basicConstraints'] = { ca: isRoot ? true : ca };
-    if (basicConstraints.ca && rawPathLen !== undefined && rawPathLen !== null && rawPathLen !== '' && Number(rawPathLen) >= 0) {
+    if (basicConstraints.ca && rawPathLen !== undefined && rawPathLen !== null && rawPathLen !== '') {
       const pathLength = Number(rawPathLen);
-      if (!Number.isInteger(pathLength) || pathLength > 100) {
+      if (!Number.isInteger(pathLength) || pathLength < 0 || pathLength > 100) {
         throw new Error('路径长度限制必须是 0 到 100 之间的整数');
       }
       basicConstraints.pathLength = pathLength;
@@ -245,7 +267,7 @@ function normalizeExtensions(raw: any, isRoot: boolean): CertificateExtensions |
   }
 
   if (typeof raw.ocspMustStaple !== 'undefined') {
-    extensions.ocspMustStaple = Boolean(raw.ocspMustStaple);
+    extensions.ocspMustStaple = normalizeBoolean(raw.ocspMustStaple, 'OCSP Must-Staple');
   }
 
   if (isRoot) {
@@ -873,7 +895,7 @@ export async function getAllRootCertificates() {
     for (const file of files) {
       const filePath = path.join(ROOT_CERTS_DIR, file);
       const fileContent = fs.readFileSync(filePath, 'utf-8');
-      certificates.push(JSON.parse(fileContent));
+      certificates.push(sanitizeCertificateMetadata(JSON.parse(fileContent)));
     }
 
     return certificates;

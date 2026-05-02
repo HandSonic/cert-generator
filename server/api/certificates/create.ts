@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import { validateAndGetId } from '../utils/validate';
+import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
 
 export default defineEventHandler(async (event) => {
   try {
@@ -89,7 +90,6 @@ export default defineEventHandler(async (event) => {
     };
     
     // 根据是否有rootCertId决定创建自签名证书还是由CA签名的证书
-    let result;
     if (!body.rootCertId && body.isRootCA) {
       // 为根证书添加额外的属性
       options.extensions = {
@@ -99,10 +99,10 @@ export default defineEventHandler(async (event) => {
         },
         keyUsage: ['keyCertSign', 'cRLSign', 'digitalSignature']
       };
-      result = await createRootCertificate(options);
+      await createRootCertificate(options);
     } else {
       // 创建普通证书
-      result = await createCertificate(options);
+      await createCertificate(options);
     }
     
     // 计算证书过期时间
@@ -123,8 +123,6 @@ export default defineEventHandler(async (event) => {
       expiryDate: expiryDate.toISOString(),
       validityPeriod: body.validityPeriod,
       keyAlgorithm: body.keyAlgorithm || 'rsa2048',
-      certificate: result.cert,
-      privateKey: result.key,
       isRootCA: body.isRootCA === true,
       signedByRootId: body.rootCertId || null,
       rootCertId: body.rootCertId || null,
@@ -141,8 +139,7 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       certificateId: id,
-      certificate: result.cert,
-      privateKey: result.key
+      certificate: sanitizeCertificateMetadata(certInfo)
     };
   } catch (error: any) {
     if (error?.statusCode) {

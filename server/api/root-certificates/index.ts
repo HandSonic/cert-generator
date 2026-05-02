@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
 import { createRootCertificate, getAllRootCertificates } from '../../utils/certificate';
 
 // 存储根证书的目录
@@ -24,7 +25,7 @@ export default defineEventHandler(async (event) => {
         const filePath = path.join(ROOT_CERTS_DIR, file);
         const fileContent = fs.readFileSync(filePath, 'utf-8');
         const certificate = JSON.parse(fileContent);
-        certificates.push(certificate);
+        certificates.push(sanitizeCertificateMetadata(certificate));
       }
       
       return { 

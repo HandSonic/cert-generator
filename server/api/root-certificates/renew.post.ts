@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createRootCertificate } from '../../utils/certificate';
+import { sanitizeCertificateMetadata, serializeSanitizedCertificateMetadata } from '../../utils/cert-metadata';
 import { validateAndGetId } from '../utils/validate';
 
 export default defineEventHandler(async (event) => {
@@ -82,7 +83,7 @@ export default defineEventHandler(async (event) => {
     // 如果原证书是默认证书，需要更新原证书为非默认
     if (originalCertInfo.isDefault) {
       originalCertInfo.isDefault = false;
-      fs.writeFileSync(jsonFilePath, JSON.stringify(originalCertInfo, null, 2));
+      fs.writeFileSync(jsonFilePath, serializeSanitizedCertificateMetadata(originalCertInfo));
     }
     
     // 保存新证书信息
@@ -95,7 +96,7 @@ export default defineEventHandler(async (event) => {
       success: true,
       message: '根证书续期成功',
       certificate: certInfo,
-      originalCertificate: originalCertInfo
+      originalCertificate: sanitizeCertificateMetadata(originalCertInfo)
     };
   } catch (error: any) {
     console.error('根证书续期失败:', error);

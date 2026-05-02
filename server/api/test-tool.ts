@@ -1,10 +1,13 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getSSLToolPath } from '../utils/certificate';
+import { requireSettingsAccess } from '../utils/settings-access';
 
 const execFileAsync = promisify(execFile);
 
 export default defineEventHandler(async (event) => {
+  requireSettingsAccess(event);
+
   const query = getQuery(event);
   const tool = query.tool as string;
   const toolPath = (query.path as string) || getSSLToolPath();
