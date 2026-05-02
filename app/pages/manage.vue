@@ -80,65 +80,81 @@ const columns = [
   { 
     id: 'select', 
     header: ' ', 
-    class: { 
-      th: 'w-12 min-w-[3rem] max-w-[3rem]', 
-      td: 'w-12 text-center' 
+    meta: {
+      class: {
+        th: 'w-12 min-w-[3rem] max-w-[3rem]',
+        td: 'w-12 text-center'
+      }
     } 
   },
   { 
     accessorKey: 'commonName', 
     header: '通用名称', 
-    class: { 
-      th: 'min-w-[200px]', 
-      td: 'font-medium' 
+    meta: {
+      class: {
+        th: 'min-w-[180px] max-w-[260px]',
+        td: 'max-w-[260px] font-medium'
+      }
     } 
   },
   { 
     accessorKey: 'organization', 
     header: '组织', 
-    class: { 
-      th: 'w-1/4 min-w-[150px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'hidden xl:table-cell min-w-[160px] max-w-[220px]',
+        td: 'hidden xl:table-cell max-w-[220px]'
+      }
     } 
   },
   { 
     accessorKey: 'keyAlgorithm', 
     header: '密钥算法', 
-    class: { 
-      th: 'w-[140px] min-w-[140px] max-w-[140px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[112px] min-w-[112px] max-w-[112px]',
+        td: ''
+      }
     } 
   },
   { 
     accessorKey: 'expiryDate', 
     header: '过期日期', 
-    class: { 
-      th: 'w-[120px] min-w-[120px] max-w-[120px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[108px] min-w-[108px] max-w-[108px]',
+        td: ''
+      }
     } 
   },
   { 
     id: 'status', 
     header: '状态', 
-    class: { 
-      th: 'w-[100px] min-w-[100px] max-w-[100px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[84px] min-w-[84px] max-w-[84px]',
+        td: ''
+      }
     } 
   },
   { 
     id: 'issuer', 
     header: '签发方式', 
-    class: { 
-      th: 'w-[120px] min-w-[120px] max-w-[120px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'hidden lg:table-cell w-[112px] min-w-[112px] max-w-[112px]',
+        td: 'hidden lg:table-cell'
+      }
     } 
   },
   { 
     id: 'actions', 
     header: '操作', 
-    class: { 
-      th: 'w-[160px] min-w-[160px] max-w-[160px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[128px] min-w-[128px] max-w-[128px]',
+        td: ''
+      }
     } 
   }
 ]
@@ -178,6 +194,9 @@ const paginatedCertificates = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return filteredCertificates.value.slice(start, start + pageSize.value)
 })
+
+const shouldConstrainList = computed(() => paginatedCertificates.value.length > 10)
+const useConstrainedListLayout = computed(() => shouldConstrainList.value)
 
 const isAllSelected = computed(() => 
   paginatedCertificates.value.length > 0 && paginatedCertificates.value.every(c => selectedCerts.value.includes(c.id))
@@ -345,8 +364,15 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <UCard>
+  <div :class="useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : 'min-h-0'">
+    <UCard
+      :class="useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : ''"
+      :ui="{
+        root: useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : '',
+        header: 'shrink-0 py-3 sm:px-5',
+        body: useConstrainedListLayout ? 'flex min-h-0 flex-1 flex-col p-3 sm:p-4' : 'p-3 sm:p-4'
+      }"
+    >
       <template #header>
         <div class="flex justify-between items-center">
           <div class="flex items-center gap-2">
@@ -357,7 +383,7 @@ async function confirmDelete() {
         </div>
       </template>
 
-      <div class="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-4 mb-6">
+      <div class="mb-3 shrink-0 rounded-lg bg-gray-50 p-3 dark:bg-gray-800/50">
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
           <UFormField label="搜索">
             <UInput v-model="searchQuery" placeholder="按通用名称或组织搜索" icon="i-lucide-search" class="w-full min-w-0" />
@@ -382,60 +408,110 @@ async function confirmDelete() {
         </div>
       </div>
 
-      <div v-if="loading" class="text-center py-12">
+      <div v-if="loading" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-loader-circle" class="w-8 h-8 animate-spin text-primary" />
         <p class="mt-2 text-gray-500">加载中...</p>
       </div>
 
-      <div v-else-if="filteredCertificates.length === 0" class="text-center py-12">
+      <div v-else-if="filteredCertificates.length === 0" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-file-x" class="w-12 h-12 text-gray-400 mx-auto" />
         <p class="mt-2 text-gray-500">{{ certificates.length === 0 ? '还没有生成任何证书' : '没有符合条件的证书' }}</p>
         <UButton to="/generate" class="mt-4" icon="i-lucide-plus">生成新证书</UButton>
       </div>
 
-      <div v-else>
-        <div class="overflow-x-auto" style="scrollbar-gutter: stable;">
-        <UTable 
-          :data="paginatedCertificates" 
-          :columns="columns"
-          :ui="{
-            th: 'whitespace-nowrap',
-            td: 'whitespace-nowrap truncate'
-          }"
+      <div :class="useConstrainedListLayout ? 'flex min-h-0 flex-1 flex-col' : ''" v-else>
+        <div
+          :class="[
+            'space-y-3 lg:hidden',
+            shouldConstrainList ? 'min-h-0 flex-1 overflow-y-auto pr-1' : 'shrink-0 overflow-y-visible'
+          ]"
+          style="scrollbar-gutter: stable;"
         >
-          <template #select-cell="{ row }">
-            <div class="w-12 text-center">
-              <UCheckbox :model-value="isSelected(row.original.id)" @update:model-value="toggleSelect(row.original.id)" />
+          <div
+            v-for="cert in paginatedCertificates"
+            :key="cert.id"
+            class="rounded-lg border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <UCheckbox :model-value="isSelected(cert.id)" @update:model-value="toggleSelect(cert.id)" />
+                  <NuxtLink :to="`/certificates/${cert.id}`" class="truncate font-medium text-primary hover:underline">{{ cert.commonName }}</NuxtLink>
+                </div>
+                <p v-if="cert.organization" class="mt-1 truncate text-xs text-gray-500">{{ cert.organization }}</p>
+              </div>
+              <UBadge :color="isExpired(cert) ? 'error' : 'success'" variant="subtle" class="shrink-0">{{ isExpired(cert) ? '已过期' : '有效' }}</UBadge>
             </div>
-          </template>
-          <template #commonName-cell="{ row }">
-            <NuxtLink :to="`/certificates/${row.original.id}`" class="text-primary hover:underline font-medium">{{ row.original.commonName }}</NuxtLink>
-          </template>
-          <template #expiryDate-cell="{ row }">{{ formatDate(row.original.expiryDate) }}</template>
-          <template #keyAlgorithm-cell="{ row }">{{ formatAlgo(row.original.keyAlgorithm) }}</template>
-          <template #status-cell="{ row }">
-            <UBadge :color="isExpired(row.original) ? 'error' : 'success'" variant="subtle">{{ isExpired(row.original) ? '已过期' : '有效' }}</UBadge>
-          </template>
-          <template #issuer-cell="{ row }">
-            <div>
-              <UBadge :color="row.original.signedByRootId ? 'info' : 'neutral'" variant="subtle">{{ row.original.signedByRootId ? '根证书签发' : '自签名' }}</UBadge>
-              <div v-if="row.original.rootCertInfo" class="text-xs text-gray-500 mt-1">由 {{ row.original.rootCertInfo.name }} 签发</div>
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs text-gray-500">
+              <div>算法：{{ formatAlgo(cert.keyAlgorithm) }}</div>
+              <div>过期：{{ formatDate(cert.expiryDate) }}</div>
+              <div class="col-span-2">
+                <UBadge :color="cert.signedByRootId ? 'info' : 'neutral'" variant="subtle">{{ cert.signedByRootId ? '根证书签发' : '自签名' }}</UBadge>
+                <span v-if="cert.rootCertInfo" class="ml-2">由 {{ cert.rootCertInfo.name }} 签发</span>
+              </div>
             </div>
-          </template>
-          <template #actions-cell="{ row }">
-            <div class="flex gap-1">
-              <UButton size="xs" variant="ghost" :to="`/certificates/${row.original.id}`" icon="i-lucide-eye" />
-              <UDropdownMenu :items="getCertificateDownloadItems('certificate', row.original)">
+            <div class="mt-3 flex justify-end gap-1">
+              <UButton size="xs" variant="ghost" :to="`/certificates/${cert.id}`" icon="i-lucide-eye" />
+              <UDropdownMenu :items="getCertificateDownloadItems('certificate', cert)">
                 <UButton size="xs" variant="ghost" icon="i-lucide-download" />
               </UDropdownMenu>
-              <UButton size="xs" variant="ghost" color="success" @click="openRenewModal(row.original)" icon="i-lucide-refresh-cw" />
-              <UButton size="xs" variant="ghost" color="error" @click="deleteCertificate(row.original.id)" icon="i-lucide-trash-2" />
+              <UButton size="xs" variant="ghost" color="success" @click="openRenewModal(cert)" icon="i-lucide-refresh-cw" />
+              <UButton size="xs" variant="ghost" color="error" @click="deleteCertificate(cert.id)" icon="i-lucide-trash-2" />
             </div>
-          </template>
-        </UTable>
+          </div>
         </div>
 
-        <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          :class="[
+            'hidden lg:block rounded-md',
+            shouldConstrainList ? 'min-h-0 flex-1 overflow-auto overscroll-contain' : 'shrink-0 overflow-x-auto overflow-y-visible'
+          ]"
+          style="scrollbar-gutter: stable;"
+        >
+          <UTable
+            :data="paginatedCertificates"
+            :columns="columns"
+            :ui="{
+              root: 'relative overflow-visible',
+              base: 'min-w-[640px] lg:min-w-[760px] xl:min-w-full table-fixed',
+              thead: shouldConstrainList ? 'sticky top-0 z-10' : '',
+              th: 'whitespace-nowrap bg-white px-2.5 py-2 text-xs dark:bg-gray-900',
+              td: 'whitespace-nowrap truncate px-2.5 py-2 text-xs'
+            }"
+          >
+            <template #select-cell="{ row }">
+              <div class="w-12 text-center">
+                <UCheckbox :model-value="isSelected(row.original.id)" @update:model-value="toggleSelect(row.original.id)" />
+              </div>
+            </template>
+            <template #commonName-cell="{ row }">
+              <NuxtLink :to="`/certificates/${row.original.id}`" class="text-primary hover:underline font-medium">{{ row.original.commonName }}</NuxtLink>
+            </template>
+            <template #expiryDate-cell="{ row }">{{ formatDate(row.original.expiryDate) }}</template>
+            <template #keyAlgorithm-cell="{ row }">{{ formatAlgo(row.original.keyAlgorithm) }}</template>
+            <template #status-cell="{ row }">
+              <UBadge :color="isExpired(row.original) ? 'error' : 'success'" variant="subtle">{{ isExpired(row.original) ? '已过期' : '有效' }}</UBadge>
+            </template>
+            <template #issuer-cell="{ row }">
+              <div>
+                <UBadge :color="row.original.signedByRootId ? 'info' : 'neutral'" variant="subtle">{{ row.original.signedByRootId ? '根证书签发' : '自签名' }}</UBadge>
+                <div v-if="row.original.rootCertInfo" class="text-xs text-gray-500 mt-1">由 {{ row.original.rootCertInfo.name }} 签发</div>
+              </div>
+            </template>
+            <template #actions-cell="{ row }">
+              <div class="flex gap-1">
+                <UButton size="xs" variant="ghost" :to="`/certificates/${row.original.id}`" icon="i-lucide-eye" />
+                <UDropdownMenu :items="getCertificateDownloadItems('certificate', row.original)">
+                  <UButton size="xs" variant="ghost" icon="i-lucide-download" />
+                </UDropdownMenu>
+                <UButton size="xs" variant="ghost" color="success" @click="openRenewModal(row.original)" icon="i-lucide-refresh-cw" />
+                <UButton size="xs" variant="ghost" color="error" @click="deleteCertificate(row.original.id)" icon="i-lucide-trash-2" />
+              </div>
+            </template>
+          </UTable>
+        </div>
+
+        <div class="mt-3 shrink-0 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-500">每页显示</span>
             <USelect v-model="pageSize" :items="pageSizeOptions.map(s => ({ label: String(s), value: s }))" class="w-20" />

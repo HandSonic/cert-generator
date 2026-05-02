@@ -67,49 +67,61 @@ const columns = [
   { 
     accessorKey: 'commonName', 
     header: '通用名称', 
-    class: { 
-      th: 'min-w-[200px]', 
-      td: 'font-medium' 
+    meta: {
+      class: {
+        th: 'min-w-[180px] max-w-[260px]',
+        td: 'max-w-[260px] font-medium'
+      }
     } 
   },
   { 
     accessorKey: 'organization', 
     header: '组织', 
-    class: { 
-      th: 'w-1/4 min-w-[150px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'hidden xl:table-cell min-w-[160px] max-w-[220px]',
+        td: 'hidden xl:table-cell max-w-[220px]'
+      }
     } 
   },
   { 
     accessorKey: 'keyAlgorithm', 
     header: '加密方式', 
-    class: { 
-      th: 'w-[140px] min-w-[140px] max-w-[140px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[112px] min-w-[112px] max-w-[112px]',
+        td: ''
+      }
     } 
   },
   { 
     accessorKey: 'expiryDate', 
     header: '过期日期', 
-    class: { 
-      th: 'w-[120px] min-w-[120px] max-w-[120px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[108px] min-w-[108px] max-w-[108px]',
+        td: ''
+      }
     } 
   },
   { 
     id: 'status', 
     header: '状态', 
-    class: { 
-      th: 'w-[100px] min-w-[100px] max-w-[100px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[84px] min-w-[84px] max-w-[84px]',
+        td: ''
+      }
     } 
   },
   { 
     id: 'actions', 
     header: '操作', 
-    class: { 
-      th: 'w-[120px] min-w-[120px] max-w-[120px]', 
-      td: '' 
+    meta: {
+      class: {
+        th: 'w-[96px] min-w-[96px] max-w-[96px]',
+        td: ''
+      }
     } 
   }
 ]
@@ -118,6 +130,11 @@ const paginatedCertificates = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return rootCertificates.value.slice(start, start + pageSize.value)
 })
+
+const shouldConstrainList = computed(() => paginatedCertificates.value.length > 10)
+const useConstrainedListLayout = computed(() =>
+  shouldConstrainList.value && !showCreateForm.value && !showImportForm.value && !showPasteForm.value
+)
 
 function isExpired(cert: RootCertificate) { return new Date() > new Date(cert.expiryDate) }
 function formatDate(d: string) { return new Date(d).toLocaleDateString() }
@@ -227,8 +244,15 @@ async function deleteRootCertificate(id: string) {
 </script>
 
 <template>
-  <div class="space-y-6">
-    <UCard>
+  <div :class="useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : 'min-h-0'">
+    <UCard
+      :class="useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : ''"
+      :ui="{
+        root: useConstrainedListLayout ? 'flex h-full min-h-0 flex-col' : '',
+        header: 'shrink-0 py-3 sm:px-5',
+        body: useConstrainedListLayout ? 'flex min-h-0 flex-1 flex-col p-3 sm:p-4' : 'p-3 sm:p-4'
+      }"
+    >
       <template #header>
         <div class="flex justify-between items-center">
           <div class="flex items-center gap-2">
@@ -305,50 +329,97 @@ async function deleteRootCertificate(id: string) {
         </form>
       </UCard>
 
-      <div v-if="listLoading && !showCreateForm && !showImportForm && !showPasteForm" class="text-center py-12">
+      <div v-if="listLoading && !showCreateForm && !showImportForm && !showPasteForm" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-loader-circle" class="w-8 h-8 animate-spin text-primary" />
         <p class="mt-2 text-gray-500">加载中...</p>
       </div>
 
-      <div v-else-if="rootCertificates.length === 0 && !showCreateForm && !showImportForm && !showPasteForm" class="text-center py-12">
+      <div v-else-if="rootCertificates.length === 0 && !showCreateForm && !showImportForm && !showPasteForm" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-shield-x" class="w-12 h-12 text-gray-400 mx-auto" />
         <p class="mt-2 text-gray-500">还没有根证书</p>
         <UButton class="mt-4" @click="showCreateForm = true" leading-icon="i-lucide-plus">创建根证书</UButton>
       </div>
 
-      <div v-else-if="!showCreateForm && !showImportForm && !showPasteForm">
-        <div class="overflow-x-auto" style="scrollbar-gutter: stable;">
-        <UTable 
-          :data="paginatedCertificates" 
-          :columns="columns"
-          :ui="{
-            th: 'whitespace-nowrap',
-            td: 'whitespace-nowrap truncate'
-          }"
+      <div
+        v-else-if="!showCreateForm && !showImportForm && !showPasteForm"
+        :class="useConstrainedListLayout ? 'flex min-h-0 flex-1 flex-col' : ''"
+      >
+        <div
+          :class="[
+            'space-y-3 lg:hidden',
+            shouldConstrainList ? 'min-h-0 flex-1 overflow-y-auto pr-1' : 'shrink-0 overflow-y-visible'
+          ]"
+          style="scrollbar-gutter: stable;"
         >
-          <template #commonName-cell="{ row }">
-            <div class="flex items-center gap-2">
-              <span class="font-medium">{{ row.original.commonName }}</span>
-              <UBadge v-if="row.original.isSystem" size="xs" variant="subtle" color="neutral">系统</UBadge>
+          <div
+            v-for="cert in paginatedCertificates"
+            :key="cert.id"
+            class="rounded-lg border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="truncate font-medium">{{ cert.commonName }}</span>
+                  <UBadge v-if="cert.isSystem" size="xs" variant="subtle" color="neutral">系统</UBadge>
+                </div>
+                <p v-if="cert.organization" class="mt-1 truncate text-xs text-gray-500">{{ cert.organization }}</p>
+              </div>
+              <UBadge :color="isExpired(cert) ? 'error' : 'success'" variant="subtle" class="shrink-0">{{ isExpired(cert) ? '已过期' : '有效' }}</UBadge>
             </div>
-          </template>
-          <template #expiryDate-cell="{ row }">{{ formatDate(row.original.expiryDate) }}</template>
-          <template #keyAlgorithm-cell="{ row }">{{ formatAlgo(row.original.keyAlgorithm) }}</template>
-          <template #status-cell="{ row }">
-            <UBadge :color="isExpired(row.original) ? 'error' : 'success'" variant="subtle">{{ isExpired(row.original) ? '已过期' : '有效' }}</UBadge>
-          </template>
-          <template #actions-cell="{ row }">
-            <div class="flex gap-1">
-              <UDropdownMenu :items="getCertificateDownloadItems('root-certificate', row.original)">
+            <div class="mt-3 grid grid-cols-2 gap-2 text-xs text-gray-500">
+              <div>算法：{{ formatAlgo(cert.keyAlgorithm) }}</div>
+              <div>过期：{{ formatDate(cert.expiryDate) }}</div>
+            </div>
+            <div class="mt-3 flex justify-end gap-1">
+              <UDropdownMenu :items="getCertificateDownloadItems('root-certificate', cert)">
                 <UButton size="xs" variant="ghost" icon="i-lucide-download" />
               </UDropdownMenu>
-              <UButton v-if="!row.original.isSystem && !row.original.isDefault" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(row.original.id)" icon="i-lucide-trash-2" />
+              <UButton v-if="!cert.isSystem && !cert.isDefault" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(cert.id)" icon="i-lucide-trash-2" />
             </div>
-          </template>
-        </UTable>
+          </div>
         </div>
 
-        <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          :class="[
+            'hidden lg:block rounded-md',
+            shouldConstrainList ? 'min-h-0 flex-1 overflow-auto overscroll-contain' : 'shrink-0 overflow-x-auto overflow-y-visible'
+          ]"
+          style="scrollbar-gutter: stable;"
+        >
+          <UTable
+            :data="paginatedCertificates"
+            :columns="columns"
+            :ui="{
+              root: 'relative overflow-visible',
+              base: 'min-w-[580px] lg:min-w-[640px] xl:min-w-full table-fixed',
+              thead: shouldConstrainList ? 'sticky top-0 z-10' : '',
+              th: 'whitespace-nowrap bg-white px-2.5 py-2 text-xs dark:bg-gray-900',
+              td: 'whitespace-nowrap truncate px-2.5 py-2 text-xs'
+            }"
+          >
+            <template #commonName-cell="{ row }">
+              <div class="flex items-center gap-2">
+                <span class="font-medium">{{ row.original.commonName }}</span>
+                <UBadge v-if="row.original.isSystem" size="xs" variant="subtle" color="neutral">系统</UBadge>
+              </div>
+            </template>
+            <template #expiryDate-cell="{ row }">{{ formatDate(row.original.expiryDate) }}</template>
+            <template #keyAlgorithm-cell="{ row }">{{ formatAlgo(row.original.keyAlgorithm) }}</template>
+            <template #status-cell="{ row }">
+              <UBadge :color="isExpired(row.original) ? 'error' : 'success'" variant="subtle">{{ isExpired(row.original) ? '已过期' : '有效' }}</UBadge>
+            </template>
+            <template #actions-cell="{ row }">
+              <div class="flex gap-1">
+                <UDropdownMenu :items="getCertificateDownloadItems('root-certificate', row.original)">
+                  <UButton size="xs" variant="ghost" icon="i-lucide-download" />
+                </UDropdownMenu>
+                <UButton v-if="!row.original.isSystem && !row.original.isDefault" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(row.original.id)" icon="i-lucide-trash-2" />
+              </div>
+            </template>
+          </UTable>
+        </div>
+
+        <div class="mt-3 shrink-0 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-500">每页显示</span>
             <USelect v-model="pageSize" :items="pageSizeOptions.map(s => ({ label: String(s), value: s }))" class="w-20" />

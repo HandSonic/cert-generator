@@ -81,8 +81,8 @@ async function logout() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-gray-950">
-    <header class="bg-white dark:bg-gray-900 shadow-sm border-b border-gray-200 dark:border-gray-800">
+  <div class="flex h-dvh min-h-0 flex-col overflow-hidden bg-gray-50 dark:bg-gray-950">
+    <header class="shrink-0 bg-white dark:bg-gray-900 shadow-sm border-b border-gray-200 dark:border-gray-800">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex justify-between items-center h-16">
           <NuxtLink to="/" class="flex items-center gap-3">
@@ -136,8 +136,10 @@ async function logout() {
       </div>
     </header>
 
-    <main class="max-w-7xl mx-auto py-4 px-4 sm:py-6 sm:px-6 lg:px-8">
-      <slot />
+    <main class="min-h-0 flex-1 overflow-y-auto">
+      <div class="mx-auto h-full max-w-7xl box-border px-4 py-3 sm:py-4 sm:px-6 lg:px-8">
+        <slot />
+      </div>
     </main>
   </div>
 </template>
