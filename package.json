@@ -1,7 +1,16 @@
 {
   "name": "cert-generator-v2",
-  "private": true,
+  "version": "0.1.0",
+  "description": "A Nuxt-based certificate generation and management tool with RSA, ECC, Ed25519 and SM2 support.",
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/cert-generator-v2.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev  --host 0.0.0.0",

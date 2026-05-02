@@ -1,8 +1,16 @@
 <script setup lang="ts">
 const route = useRoute()
+const toast = useToast()
 
 // 检查设置是否开放
 const settingsEnabled = ref(false)
+const auth = reactive({
+  enabled: false,
+  authenticated: false,
+  username: '',
+  source: 'none',
+  envManaged: false
+})
 
 async function checkSettingsAccess() {
   try {
@@ -13,8 +21,19 @@ async function checkSettingsAccess() {
   }
 }
 
+async function checkAuthStatus() {
+  try {
+    const res = await $fetch<{ auth: typeof auth }>('/api/auth/status')
+    Object.assign(auth, res.auth)
+  } catch {
+    auth.enabled = true
+    auth.authenticated = false
+  }
+}
+
 onMounted(() => {
   checkSettingsAccess()
+  checkAuthStatus()
 })
 
 const navItems = [
@@ -34,6 +53,10 @@ const mobileItems = computed(() => {
   if (settingsEnabled.value) {
     items.push([{ label: '设置', icon: 'i-lucide-settings', to: '/settings', type: 'link' }])
   }
+
+  if (auth.enabled && auth.authenticated) {
+    items.push([{ label: '退出登录', icon: 'i-lucide-log-out', onSelect: logout }])
+  }
   
   return items
 })
@@ -41,6 +64,16 @@ const mobileItems = computed(() => {
 function isActive(path: string) {
   if (path === '/') return route.path === '/'
   return route.path.startsWith(path)
+}
+
+async function logout() {
+  try {
+    await $fetch('/api/auth/logout', { method: 'POST' })
+    toast.add({ title: '已退出登录', color: 'success' })
+    await navigateTo('/login')
+  } catch (e: any) {
+    toast.add({ title: '退出失败', description: e.message, color: 'error' })
+  }
 }
 
 </script>
@@ -79,6 +112,16 @@ function isActive(path: string) {
             >
               <UIcon name="i-lucide-settings" class="w-5 h-5" />
             </NuxtLink>
+
+            <UButton
+              v-if="auth.enabled && auth.authenticated"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-log-out"
+              @click="logout"
+            >
+              退出
+            </UButton>
           </nav>
 
           <UDropdownMenu

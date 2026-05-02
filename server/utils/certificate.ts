@@ -3,6 +3,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID, randomBytes } from 'crypto';
+import { getPublicConfig, getResolvedOpenSSLPath, updateOpenSSLConfig } from './app-config';
 
 const execFileAsync = promisify(execFile);
 
@@ -12,13 +13,7 @@ const dataDir = path.join(process.cwd(), 'data');
 const CERTS_DIR = path.join(dataDir, 'certificates');
 // 存储根证书的目录
 const ROOT_CERTS_DIR = path.join(dataDir, 'root-certificates');
-// 配置文件路径
-const CONFIG_PATH = path.join(process.cwd(), 'data', 'config.json');
-
-// 默认配置
-const DEFAULT_CONFIG = {
-  opensslPath: 'openssl'  // 默认使用系统 PATH 中的 openssl
-};
+const DEFAULT_OPENSSL_PATH = 'openssl';
 
 // 确保目录存在
 if (!fs.existsSync(CERTS_DIR)) {
@@ -29,42 +24,20 @@ if (!fs.existsSync(ROOT_CERTS_DIR)) {
   fs.mkdirSync(ROOT_CERTS_DIR, { recursive: true });
 }
 
-// 确保配置文件存在
-if (!fs.existsSync(CONFIG_PATH)) {
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
-}
-
-// 读取配置
-let CONFIG = DEFAULT_CONFIG;
-try {
-  const fileConfig = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  CONFIG = {
-    opensslPath: fileConfig.opensslPath || DEFAULT_CONFIG.opensslPath
-  };
-} catch (error) {
-  console.error('读取配置文件失败，使用默认配置:', error);
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
-}
-
 /**
  * 更新配置
  * @param newConfig 新配置
  */
-export function updateConfig(newConfig: Partial<typeof DEFAULT_CONFIG>) {
-  CONFIG = {
-    opensslPath: newConfig.opensslPath || DEFAULT_CONFIG.opensslPath
-  };
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(CONFIG, null, 2));
-  return CONFIG;
+export function updateConfig(newConfig: { opensslPath?: string }) {
+  updateOpenSSLConfig(newConfig.opensslPath);
+  return getPublicConfig();
 }
 
 /**
  * 获取当前配置
  */
 export function getConfig() {
-  return {
-    opensslPath: process.env.OPENSSL_PATH || CONFIG.opensslPath || DEFAULT_CONFIG.opensslPath
-  };
+  return getPublicConfig();
 }
 
 /**
@@ -72,8 +45,7 @@ export function getConfig() {
  * @returns OpenSSL 工具路径
  */
 export function getSSLToolPath(): string {
-  const config = getConfig();
-  return config.opensslPath || DEFAULT_CONFIG.opensslPath;
+  return getResolvedOpenSSLPath() || DEFAULT_OPENSSL_PATH;
 }
 
 // 证书创建配置

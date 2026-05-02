@@ -26,7 +26,6 @@ async function fetchCertificate() {
   } finally { loading.value = false }
 }
 
-
 async function deleteCertificate() {
   if (certificate.value?.isDefault) { toast.add({ title: '无法删除默认根证书', color: 'error' }); return }
   deleteModalOpen.value = true
@@ -36,7 +35,11 @@ const deleteModalOpen = ref(false)
 
 async function confirmDelete() {
   try {
-    await $fetch(`/api/root-certificates/${id.value}`, { method: 'DELETE' })
+    const res = await $fetch<{ success: boolean; message?: string }>(`/api/root-certificates/${id.value}`, { method: 'DELETE' })
+    if (!res.success) {
+      toast.add({ title: '删除根证书失败', description: res.message, color: 'error' })
+      return
+    }
     toast.add({ title: '根证书已删除', color: 'success' })
     deleteModalOpen.value = false
     navigateTo('/root-certificates')

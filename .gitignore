@@ -17,6 +17,9 @@ logs
 .DS_Store
 .fleet
 .idea
+.omx
+.ace-tool/
+tmp
 
 # Local env files
 .env

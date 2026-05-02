@@ -213,10 +213,13 @@ async function importRootCertificateFromText() {
   } finally { actionLoading.value = false }
 }
 
-
 async function deleteRootCertificate(id: string) {
   try {
-    await $fetch(`/api/root-certificates/${id}`, { method: 'DELETE' })
+    const res = await $fetch<{ success: boolean; message?: string }>(`/api/root-certificates/${id}`, { method: 'DELETE' })
+    if (!res.success) {
+      toast.add({ title: '删除根证书失败', description: res.message, color: 'error' })
+      return
+    }
     await fetchRootCertificates()
     toast.add({ title: '根证书已删除', color: 'success' })
   } catch { toast.add({ title: '删除根证书失败', color: 'error' }) }
@@ -249,7 +252,6 @@ async function deleteRootCertificate(id: string) {
         <form @submit.prevent="createRootCertificate" class="space-y-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="keyAlgorithmOptions" /></UFormField>
-
             <UFormField label="通用名称 (CN)" required><UInput v-model="formData.commonName" placeholder="My Root CA" /></UFormField>
             <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." /></UFormField>
             <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="Certificate Authority" /></UFormField>
@@ -340,7 +342,7 @@ async function deleteRootCertificate(id: string) {
               <UDropdownMenu :items="getCertificateDownloadItems('root-certificate', row.original)">
                 <UButton size="xs" variant="ghost" icon="i-lucide-download" />
               </UDropdownMenu>
-              <UButton v-if="!row.original.isSystem" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(row.original.id)" icon="i-lucide-trash-2" />
+              <UButton v-if="!row.original.isSystem && !row.original.isDefault" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(row.original.id)" icon="i-lucide-trash-2" />
             </div>
           </template>
         </UTable>

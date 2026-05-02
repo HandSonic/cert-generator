@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { createCertificate, ensureDefaultRootCertificate } from '../../utils/certificate';
+import { createCertificate } from '../../utils/certificate';
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
@@ -16,11 +16,6 @@ if (!fs.existsSync(CERTS_DIR)) {
 if (!fs.existsSync(ROOT_CERTS_DIR)) {
   fs.mkdirSync(ROOT_CERTS_DIR, { recursive: true });
 }
-
-// 确保存在默认根证书
-ensureDefaultRootCertificate().catch((error: any) => {
-  console.error('确保默认根证书失败:', error);
-});
 
 // 获取所有证书
 export default defineEventHandler(async (event) => {
@@ -131,4 +126,4 @@ export default defineEventHandler(async (event) => {
     success: false, 
     message: '不支持的请求方法' 
   };
-}); 
+});

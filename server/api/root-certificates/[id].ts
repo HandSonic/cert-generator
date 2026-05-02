@@ -4,6 +4,7 @@ import { validateAndGetId } from '../utils/validate';
 
 // 存储根证书的目录
 const ROOT_CERTS_DIR = path.join(process.cwd(), 'data', 'root-certificates');
+const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
 
 export default defineEventHandler(async (event) => {
 
@@ -53,6 +54,26 @@ export default defineEventHandler(async (event) => {
   // 处理 DELETE 请求 - 删除根证书
   if (event.method === 'DELETE') {
     try {
+      const referencingCertificates = fs.existsSync(CERTS_DIR)
+        ? fs.readdirSync(CERTS_DIR)
+            .filter(file => file.endsWith('.json'))
+            .map(file => {
+              try {
+                return JSON.parse(fs.readFileSync(path.join(CERTS_DIR, file), 'utf-8'));
+              } catch {
+                return null;
+              }
+            })
+            .filter(cert => cert && (cert.signedByRootId === id || cert.rootCertId === id))
+        : [];
+
+      if (referencingCertificates.length > 0) {
+        return {
+          success: false,
+          message: `该根证书仍被 ${referencingCertificates.length} 个证书引用，不能删除`
+        };
+      }
+
       // 删除证书文件
       if (fs.existsSync(jsonFilePath)) {
         fs.unlinkSync(jsonFilePath);
@@ -84,4 +105,4 @@ export default defineEventHandler(async (event) => {
     success: false, 
     message: '不支持的请求方法' 
   };
-}); 
+});
