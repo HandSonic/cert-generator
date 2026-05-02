@@ -19,6 +19,7 @@ const searchQuery = ref('')
 const selectedCerts = ref<string[]>([])
 const page = ref(1)
 const pageSize = ref(10)
+const { getCertificateDownloadItems } = useCertificateDownloads()
 
 const { data: manageData, pending, refresh } = await useAsyncData('manage-data', async () => {
   const [certRes, rootRes] = await Promise.all([
@@ -207,23 +208,6 @@ async function fetchCertificates() {
 
 async function fetchRootCertificates() {
   await refresh()
-}
-
-async function downloadCertificate(id: string) {
-  try {
-    const res = await $fetch(`/api/certificates/${id}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.setAttribute('download', `certificate-${id}.crt`)
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    window.URL.revokeObjectURL(url)
-  } catch {
-    toast.add({ title: '下载证书失败', color: 'error' })
-  }
 }
 
 async function renewCertificate(cert: Certificate) {
@@ -438,7 +422,9 @@ async function confirmDelete() {
           <template #actions-cell="{ row }">
             <div class="flex gap-1">
               <UButton size="xs" variant="ghost" :to="`/certificates/${row.original.id}`" icon="i-lucide-eye" />
-              <UButton size="xs" variant="ghost" @click="downloadCertificate(row.original.id)" icon="i-lucide-download" />
+              <UDropdownMenu :items="getCertificateDownloadItems('certificate', row.original)">
+                <UButton size="xs" variant="ghost" icon="i-lucide-download" />
+              </UDropdownMenu>
               <UButton size="xs" variant="ghost" color="success" @click="openRenewModal(row.original)" icon="i-lucide-refresh-cw" />
               <UButton size="xs" variant="ghost" color="error" @click="deleteCertificate(row.original.id)" icon="i-lucide-trash-2" />
             </div>

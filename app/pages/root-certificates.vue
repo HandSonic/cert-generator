@@ -21,6 +21,7 @@ const showPasteForm = ref(false)
 const page = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
+const { getCertificateDownloadItems } = useCertificateDownloads()
 
 const { data: rootCertData, pending: listPending, refresh: refreshRootCertificates } = await useAsyncData(
   'root-certificates-list',
@@ -212,23 +213,6 @@ async function importRootCertificateFromText() {
   } finally { actionLoading.value = false }
 }
 
-async function downloadRootCertificate(id: string) {
-  try {
-    const res = await $fetch(`/api/root-certificates/${id}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a'); a.href = url; a.download = `root-cert-${id}.crt`; a.click(); URL.revokeObjectURL(url)
-  } catch { toast.add({ title: '下载根证书失败', color: 'error' }) }
-}
-
-async function downloadRootPrivateKey(id: string) {
-  try {
-    const res = await $fetch(`/api/root-certificates/${id}/download-key`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-pem-file' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a'); a.href = url; a.download = `root-key-${id}.key`; a.click(); URL.revokeObjectURL(url)
-  } catch { toast.add({ title: '下载私钥失败', color: 'error' }) }
-}
 
 async function deleteRootCertificate(id: string) {
   try {
@@ -353,7 +337,9 @@ async function deleteRootCertificate(id: string) {
           </template>
           <template #actions-cell="{ row }">
             <div class="flex gap-1">
-              <UButton size="xs" variant="ghost" @click="downloadRootCertificate(row.original.id)" icon="i-lucide-download" />
+              <UDropdownMenu :items="getCertificateDownloadItems('root-certificate', row.original)">
+                <UButton size="xs" variant="ghost" icon="i-lucide-download" />
+              </UDropdownMenu>
               <UButton v-if="!row.original.isSystem" size="xs" variant="ghost" color="error" @click="deleteRootCertificate(row.original.id)" icon="i-lucide-trash-2" />
             </div>
           </template>

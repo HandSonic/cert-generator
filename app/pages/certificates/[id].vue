@@ -7,6 +7,7 @@ const toast = useToast()
 const certificate = ref<any>(null)
 const loading = ref(true)
 const id = computed(() => route.params.id as string)
+const { getCertificateDownloadItems } = useCertificateDownloads()
 
 function formatDate(d: string) { return new Date(d).toLocaleDateString() }
 function formatAlgo(algo: string) {
@@ -88,36 +89,6 @@ async function fetchCertificate() {
   } finally { loading.value = false }
 }
 
-async function downloadCertificate() {
-  try {
-    const res = await $fetch(`/api/certificates/${id.value}/download`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-x509-ca-cert' })
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.setAttribute('download', `certificate-${id.value}.crt`)
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    window.URL.revokeObjectURL(url)
-  } catch { toast.add({ title: '下载证书失败', color: 'error' }) }
-}
-
-async function downloadPrivateKey() {
-  try {
-    const res = await $fetch(`/api/certificates/${id.value}/download-key`, { method: 'GET', responseType: 'blob' })
-    const blob = new Blob([res as unknown as BlobPart], { type: 'application/x-pem-file' })
-    const url = window.URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.setAttribute('download', `certificate-${id.value}.key`)
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    window.URL.revokeObjectURL(url)
-  } catch { toast.add({ title: '下载私钥失败', color: 'error' }) }
-}
-
 async function deleteCertificate() {
   if (certificate.value?.isDefault) { toast.add({ title: '无法删除默认证书', color: 'error' }); return }
   deleteModalOpen.value = true
@@ -156,10 +127,7 @@ onMounted(fetchCertificate)
               </div>
             </div>
             <div class="flex gap-2">
-              <UDropdownMenu :items="[[
-                { label: '下载证书 (.crt)', icon: 'i-lucide-file-text', onSelect: downloadCertificate },
-                { label: '下载私钥 (.key)', icon: 'i-lucide-key', onSelect: downloadPrivateKey }
-              ]]">
+              <UDropdownMenu :items="getCertificateDownloadItems('certificate', certificate)">
                 <UButton variant="outline" icon="i-lucide-download" trailing-icon="i-lucide-chevron-down">下载</UButton>
               </UDropdownMenu>
               <UButton color="error" variant="outline" icon="i-lucide-trash-2" @click="deleteCertificate">删除</UButton>
