@@ -23,8 +23,7 @@ export default defineEventHandler(async (event) => {
       locality, 
       validityPeriod,
       keyAlgorithm,
-      extensions,
-      useGmSSL
+      extensions
     } = await readBody(event);
     
     // 验证必填字段
@@ -49,8 +48,7 @@ export default defineEventHandler(async (event) => {
       locality: locality || '',
       validityPeriod: validityPeriod || 3650, // 默认10年
       keyAlgorithm: keyAlgorithm || 'rsa2048',
-      extensions,
-      useGmSSL: !!useGmSSL // 转换为布尔值
+      extensions
     };
     
     const { key, cert } = await createRootCertificate(certOptions);
@@ -72,8 +70,7 @@ export default defineEventHandler(async (event) => {
       expiryDate: expiryDate.toISOString(),
       validityPeriod: validityPeriod || 3650,
       isRootCA: true,
-      keyAlgorithm: keyAlgorithm || 'rsa2048',
-      useGmSSL: !!useGmSSL
+      keyAlgorithm: keyAlgorithm || 'rsa2048'
     };
     
     // 保存证书信息
@@ -94,4 +91,4 @@ export default defineEventHandler(async (event) => {
       message: `根证书创建失败: ${error.message}`
     };
   }
-}); 
+});

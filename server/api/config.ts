@@ -1,4 +1,4 @@
-import { getConfig, updateConfig } from '../utils/certificate';
+import { getConfig, getSSLToolPath, updateConfig } from '../utils/certificate';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
@@ -45,11 +45,12 @@ export default defineEventHandler(async (event) => {
         };
       }
 
-      // 如果没有提供路径，测试系统 PATH 中的 openssl
-      const toolPath = body.path || 'openssl';
+      // 如果没有提供路径，测试当前解析到的 OpenSSL 路径
+      const toolPath = body.path || getSSLToolPath();
 
-      // 如果提供了路径，检查文件是否存在
-      if (body.path && !fs.existsSync(body.path)) {
+      // 如果提供的是文件路径，检查文件是否存在；裸命令名交给 PATH 查找
+      const isFilePath = typeof body.path === 'string' && (pathIsAbsolute(body.path) || body.path.includes('/') || body.path.includes('\\'));
+      if (isFilePath && !fs.existsSync(body.path)) {
         return {
           success: false,
           message: `找不到工具路径: ${body.path}`
@@ -86,3 +87,7 @@ export default defineEventHandler(async (event) => {
     message: '不支持的请求方法'
   };
 });
+
+function pathIsAbsolute(value: string) {
+  return value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value);
+}

@@ -3,7 +3,6 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID, randomBytes } from 'crypto';
-import { resolve } from 'path';
 
 const execFileAsync = promisify(execFile);
 
@@ -18,9 +17,7 @@ const CONFIG_PATH = path.join(process.cwd(), 'data', 'config.json');
 
 // 默认配置
 const DEFAULT_CONFIG = {
-  opensslPath: 'openssl',  // 默认使用系统PATH中的openssl
-  gmsslPath: 'gmssl',     // 默认GmSSL路径
-  preferGmssl: false       // 是否优先使用国密
+  opensslPath: 'openssl'  // 默认使用系统 PATH 中的 openssl
 };
 
 // 确保目录存在
@@ -40,7 +37,10 @@ if (!fs.existsSync(CONFIG_PATH)) {
 // 读取配置
 let CONFIG = DEFAULT_CONFIG;
 try {
-  CONFIG = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  const fileConfig = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  CONFIG = {
+    opensslPath: fileConfig.opensslPath || DEFAULT_CONFIG.opensslPath
+  };
 } catch (error) {
   console.error('读取配置文件失败，使用默认配置:', error);
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
@@ -51,7 +51,9 @@ try {
  * @param newConfig 新配置
  */
 export function updateConfig(newConfig: Partial<typeof DEFAULT_CONFIG>) {
-  CONFIG = { ...CONFIG, ...newConfig };
+  CONFIG = {
+    opensslPath: newConfig.opensslPath || DEFAULT_CONFIG.opensslPath
+  };
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(CONFIG, null, 2));
   return CONFIG;
 }
@@ -60,21 +62,9 @@ export function updateConfig(newConfig: Partial<typeof DEFAULT_CONFIG>) {
  * 获取当前配置
  */
 export function getConfig() {
-  // 优先使用环境变量中的配置
-  const envConfig = {
-    opensslPath: process.env.OPENSSL_PATH || CONFIG.opensslPath
+  return {
+    opensslPath: process.env.OPENSSL_PATH || CONFIG.opensslPath || DEFAULT_CONFIG.opensslPath
   };
-
-  return { ...CONFIG, ...envConfig };
-}
-
-/**
- * 获取SSL工具类型
- * @param keyAlgorithm 密钥算法
- * @returns SSL工具类型
- */
-export function getSSLToolType(keyAlgorithm?: string): 'openssl' | 'gmssl' {
-  return isUseGMSSL(keyAlgorithm) ? 'gmssl' : 'openssl';
 }
 
 /**
@@ -83,21 +73,7 @@ export function getSSLToolType(keyAlgorithm?: string): 'openssl' | 'gmssl' {
  */
 export function getSSLToolPath(): string {
   const config = getConfig();
-
-  // 如果配置了 OpenSSL 路径，直接使用
-  if (config.opensslPath && config.opensslPath !== 'openssl') {
-    return config.opensslPath;
-  }
-
-  // 否则使用系统 PATH 中的 openssl
-  return 'openssl';
-}
-
-// 判断是否使用国密工具
-// 注意：OpenSSL 3.0+ 已支持 SM2，所以不再使用 GmSSL
-export function isUseGMSSL(keyAlgorithm?: string): boolean {
-  // 不再使用 GmSSL，始终返回 false
-  return false;
+  return config.opensslPath || DEFAULT_CONFIG.opensslPath;
 }
 
 // 证书创建配置
@@ -112,7 +88,6 @@ interface CertificateOptions {
   validityPeriod: number;  // 天数
   rootCertId?: string;     // 如果指定了，则使用这个根证书签发
   keyAlgorithm?: string;   // 密钥算法: rsa2048, rsa4096, ec256, ec384, ed25519, sm2
-  useGmSSL?: boolean;      // 是否使用GmSSL工具
   extensions?: {
     subjectAltName?: Array<{ type: string, value: string }>;
     keyUsage?: string[];
@@ -142,19 +117,7 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
     // 检查命令路径是否存在
     if (command.includes('/') || command.includes('\\')) {
       if (!fs.existsSync(command)) {
-        // 如果是OpenSSL但找不到，尝试使用npm安装的OpenSSL
-        if (command.toLowerCase().includes('openssl')) {
-          const npmOpenSSLPath = path.join(process.cwd(), 'node_modules', '.bin', 'openssl');
-          if (fs.existsSync(npmOpenSSLPath)) {
-            console.log(`找不到配置的OpenSSL路径，使用npm安装的OpenSSL: ${npmOpenSSLPath}`);
-            command = npmOpenSSLPath;
-          } else {
-            throw new Error(`找不到工具路径: ${command}。请确保工具已安装并在配置中正确设置路径。`);
-          }
-        } else {
-          const toolName = command.includes('gmssl') ? 'GmSSL' : command;
-          throw new Error(`找不到工具: ${toolName}。请确保该工具已安装，并且在"设置"页面中正确配置了路径，或者将其添加到了系统环境变量PATH中。`);
-        }
+        throw new Error(`找不到 OpenSSL 工具路径: ${command}。请通过 OPENSSL_PATH 环境变量或设置页面配置正确路径。`);
       }
     }
 
@@ -174,10 +137,10 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
       // 如果是因为找不到命令导致的错误
       if (execError.code === 'ENOENT') {
         if (command === 'openssl') {
-          // 尝试使用npm安装的OpenSSL
+          // 尝试使用 npm 安装的 OpenSSL 包装命令
           const npmOpenSSLPath = path.join(process.cwd(), 'node_modules', '.bin', 'openssl');
           if (fs.existsSync(npmOpenSSLPath)) {
-            console.log(`使用npm安装的OpenSSL重试命令: ${npmOpenSSLPath}`);
+            console.log(`使用 npm 安装的 OpenSSL 重试命令: ${npmOpenSSLPath}`);
             const result = await execFileAsync(npmOpenSSLPath, args, { cwd });
             return result;
           }
@@ -192,81 +155,11 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
 }
 
 /**
- * 检查GmSSL工具是否可用
- * @returns 检查结果和版本信息
- */
-export async function checkGmSSLAvailability(): Promise<{ available: boolean; version?: string; error?: string }> {
-  try {
-    const config = getConfig();
-    const gmSSLPath = (config as any).gmsslPath;
-
-    // 如果没有配置GmSSL路径
-    if (!gmSSLPath) {
-      return {
-        available: false,
-        error: '未配置GmSSL工具路径，请在设置中指定GmSSL路径'
-      };
-    }
-
-    // 检查GmSSL文件是否存在
-    if (!fs.existsSync(gmSSLPath)) {
-      return {
-        available: false,
-        error: `GmSSL工具路径不存在: ${gmSSLPath}，请在设置中重新配置`
-      };
-    }
-
-    // 尝试执行版本命令
-    try {
-      const { stdout } = await execWithArgs(gmSSLPath, ['version']);
-
-      // 检查是否真的是GmSSL而不是OpenSSL
-      if (!stdout.toLowerCase().includes('gmssl')) {
-        return {
-          available: false,
-          version: stdout.trim(),
-          error: '指定的路径可能不是GmSSL工具，而是其他SSL工具'
-        };
-      }
-
-      return {
-        available: true,
-        version: stdout.trim()
-      };
-    } catch (error: any) {
-      return {
-        available: false,
-        error: `执行GmSSL命令失败: ${error.message}`
-      };
-    }
-  } catch (error: any) {
-    return {
-      available: false,
-      error: `检查GmSSL可用性失败: ${error.message}`
-    };
-  }
-}
-
-/**
- * 确保国密算法所需的GmSSL工具可用
- * @throws 如果GmSSL不可用，则抛出错误
- */
-export async function ensureGmSSLAvailable(): Promise<void> {
-  const { available, version, error } = await checkGmSSLAvailability();
-
-  if (!available) {
-    throw new Error(`使用国密算法需要GmSSL工具，但当前GmSSL不可用: ${error}`);
-  }
-
-  console.log(`使用GmSSL版本: ${version}`);
-}
-
-/**
  * 生成根证书
  * @param options 根证书选项
  * @returns 生成的根证书信息
  */
-export async function createRootCertificate(options: CertificateOptions): Promise<{ key: string, cert: string, gmsslPassword?: string }> {
+export async function createRootCertificate(options: CertificateOptions): Promise<{ key: string, cert: string }> {
   const {
     id,
     commonName,
@@ -277,174 +170,122 @@ export async function createRootCertificate(options: CertificateOptions): Promis
     locality,
     validityPeriod,
     keyAlgorithm = 'rsa2048',
-    useGmSSL = false,
     extensions
   } = options;
-
-  // OpenSSL 3.0+ 已支持 SM2，不需要检查 GmSSL
 
   // 创建证书和私钥文件路径
   const keyPath = path.join(ROOT_CERTS_DIR, `${id}.key`).replace(/\\/g, '/');
   const certPath = path.join(ROOT_CERTS_DIR, `${id}.crt`).replace(/\\/g, '/');
   const configPath = path.join(ROOT_CERTS_DIR, `${id}.cnf`).replace(/\\/g, '/');
-  const pubKeyPath = path.join(ROOT_CERTS_DIR, `${id}.pub`).replace(/\\/g, '/');
 
-  const toolType = getSSLToolType(keyAlgorithm);
   const sslTool = getSSLToolPath();
   try {
-    // 根据SSL工具类型执行不同命令
-    if (toolType === 'gmssl') {
-      // ====== 使用GmSSL工具 ======
-
-      // 生成随机密码用于加密私钥
-      const gmsslPassword = randomBytes(16).toString('hex');
-
-      // 1. 生成私钥
-      if (keyAlgorithm === 'sm2') {
-        // 使用sm2keygen生成SM2密钥
-        await execWithArgs(sslTool, [
-          'sm2keygen',
-          '-pass', gmsslPassword,
-          '-out', keyPath,
-          '-pubout', pubKeyPath
-        ]);
-      } else {
-        // GmSSL不支持其他算法的密钥生成，返回错误
-        throw new Error('GmSSL只支持SM2密钥算法，请选择SM2算法或使用OpenSSL');
-      }
-
-      // 2. 生成根证书 - 使用certgen命令
-      const certGenArgs = [
-        'certgen',
-        '-C', country,
-        '-ST', state,
-        '-L', locality,
-        '-O', organization,
-        '-OU', organizationalUnit,
-        '-CN', commonName,
-        '-serial_len', '12',
-        '-days', validityPeriod.toString(),
-        '-key', keyPath,
-        '-pass', gmsslPassword,
-        '-out', certPath,
-        '-key_usage', 'keyCertSign',
-        '-key_usage', 'cRLSign',
-        '-ca'
-      ];
-
-      await execWithArgs(sslTool, certGenArgs);
-    } else {
-      // ====== 使用OpenSSL工具 ======
-
-      // 1. 生成私钥
-      switch (keyAlgorithm) {
-        case 'rsa4096':
-          await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '4096']);
-          break;
-        case 'ec256':
-          await execWithArgs(sslTool, ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'ec384':
-          await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'ed25519':
-          await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);
-          break;
-        case 'sm2':
-          // OpenSSL 3.0+ 支持 SM2 曲线
-          await execWithArgs(sslTool, ['ecparam', '-name', 'SM2', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'rsa2048':
-        default:
-          await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '2048']);
-          break;
-      }
-
-      // 2. 生成自签名证书 - 使用OpenSSL命令
-      // 创建根证书配置文件
-      let config = '';
-      config += '[req]\n';
-      config += 'distinguished_name = req_distinguished_name\n';
-      config += 'req_extensions = v3_req\n';
-      config += 'x509_extensions = v3_ca\n';
-      config += 'prompt = no\n';
-      config += '[req_distinguished_name]\n';
-      config += `CN = ${commonName}\n`;
-      if (organization) config += `O = ${organization}\n`;
-      if (organizationalUnit) config += `OU = ${organizationalUnit}\n`;
-      if (country && country.length === 2) {
-        config += `C = ${country}\n`;
-      }
-      if (state) config += `ST = ${state}\n`;
-      if (locality) config += `L = ${locality}\n`;
-      config += '[v3_req]\n';
-      config += 'basicConstraints = CA:TRUE\n';
-      config += '[v3_ca]\n';
-      config += 'subjectKeyIdentifier = hash\n';
-      config += 'authorityKeyIdentifier = keyid:always,issuer\n';
-      config += 'basicConstraints = critical,CA:TRUE\n';
-      config += 'keyUsage = critical,keyCertSign,cRLSign\n';
-
-      // 处理X509v3扩展
-      if (extensions) {
-        // 如果有基本约束，根证书总是CA:TRUE
-        if (extensions.basicConstraints) {
-          let pathLen = '';
-
-          if (typeof extensions.basicConstraints.pathLength !== 'undefined') {
-            pathLen = `,pathlen:${extensions.basicConstraints.pathLength}`;
-          }
-
-          config = config.replace('basicConstraints = critical,CA:TRUE\n', `basicConstraints = critical,CA:TRUE${pathLen}\n`);
-        }
-
-        // 如果有主题备用名称
-        if (extensions.subjectAltName && extensions.subjectAltName.length > 0) {
-          config += 'subjectAltName = @alt_names\n';
-          config += '[alt_names]\n';
-
-          extensions.subjectAltName.forEach((san, index) => {
-            config += `${san.type}.${index + 1} = ${san.value}\n`;
-          });
-        }
-
-        // 如果有密钥用途，根证书总是包含keyCertSign,cRLSign
-        if (extensions.keyUsage && extensions.keyUsage.length > 0) {
-          const additionalUsages = extensions.keyUsage.filter(usage => usage !== 'keyCertSign' && usage !== 'cRLSign');
-
-          if (additionalUsages.length > 0) {
-            config = config.replace('keyUsage = critical,keyCertSign,cRLSign\n', `keyUsage = critical,keyCertSign,cRLSign,${additionalUsages.join(',')}\n`);
-          }
-        }
-
-        // 如果有扩展密钥用途
-        if (extensions.extendedKeyUsage && extensions.extendedKeyUsage.length > 0) {
-          config += `extendedKeyUsage = ${extensions.extendedKeyUsage.join(',')}\n`;
-        }
-      }
-
-      // 写入配置文件
-      fs.writeFileSync(configPath, config);
-
-      // 生成自签名证书
-      const reqArgs = [
-        'req',
-        '-new',
-        '-x509',
-        '-days', validityPeriod.toString(),
-        '-key', keyPath,
-        '-out', certPath,
-        '-config', configPath
-      ];
-
-      // 对SM2算法添加SM3摘要支持
-      if (keyAlgorithm === 'sm2') {
-        reqArgs.push('-sm3', '-sigopt', 'sm2_id:1234567812345678', '-sm2-id', '1234567812345678');
-      }
-
-      await execWithArgs(sslTool, reqArgs);
+    // 1. 生成私钥
+    switch (keyAlgorithm) {
+      case 'rsa4096':
+        await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '4096']);
+        break;
+      case 'ec256':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'ec384':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'ed25519':
+        await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);
+        break;
+      case 'sm2':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'SM2', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'rsa2048':
+      default:
+        await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '2048']);
+        break;
     }
 
+    // 2. 生成自签名证书 - 使用 OpenSSL 命令
+    // 创建根证书配置文件
+    let config = '';
+    config += '[req]\n';
+    config += 'distinguished_name = req_distinguished_name\n';
+    config += 'req_extensions = v3_req\n';
+    config += 'x509_extensions = v3_ca\n';
+    config += 'prompt = no\n';
+    config += '[req_distinguished_name]\n';
+    config += `CN = ${commonName}\n`;
+    if (organization) config += `O = ${organization}\n`;
+    if (organizationalUnit) config += `OU = ${organizationalUnit}\n`;
+    if (country && country.length === 2) {
+      config += `C = ${country}\n`;
+    }
+    if (state) config += `ST = ${state}\n`;
+    if (locality) config += `L = ${locality}\n`;
+    config += '[v3_req]\n';
+    config += 'basicConstraints = CA:TRUE\n';
+    config += '[v3_ca]\n';
+    config += 'subjectKeyIdentifier = hash\n';
+    config += 'authorityKeyIdentifier = keyid:always,issuer\n';
+    config += 'basicConstraints = critical,CA:TRUE\n';
+    config += 'keyUsage = critical,keyCertSign,cRLSign\n';
+
+    // 处理X509v3扩展
+    if (extensions) {
+      // 如果有基本约束，根证书总是CA:TRUE
+      if (extensions.basicConstraints) {
+        let pathLen = '';
+
+        if (typeof extensions.basicConstraints.pathLength !== 'undefined') {
+          pathLen = `,pathlen:${extensions.basicConstraints.pathLength}`;
+        }
+
+        config = config.replace('basicConstraints = critical,CA:TRUE\n', `basicConstraints = critical,CA:TRUE${pathLen}\n`);
+      }
+
+      // 如果有主题备用名称
+      if (extensions.subjectAltName && extensions.subjectAltName.length > 0) {
+        config += 'subjectAltName = @alt_names\n';
+        config += '[alt_names]\n';
+
+        extensions.subjectAltName.forEach((san, index) => {
+          config += `${san.type}.${index + 1} = ${san.value}\n`;
+        });
+      }
+
+      // 如果有密钥用途，根证书总是包含keyCertSign,cRLSign
+      if (extensions.keyUsage && extensions.keyUsage.length > 0) {
+        const additionalUsages = extensions.keyUsage.filter(usage => usage !== 'keyCertSign' && usage !== 'cRLSign');
+
+        if (additionalUsages.length > 0) {
+          config = config.replace('keyUsage = critical,keyCertSign,cRLSign\n', `keyUsage = critical,keyCertSign,cRLSign,${additionalUsages.join(',')}\n`);
+        }
+      }
+
+      // 如果有扩展密钥用途
+      if (extensions.extendedKeyUsage && extensions.extendedKeyUsage.length > 0) {
+        config += `extendedKeyUsage = ${extensions.extendedKeyUsage.join(',')}\n`;
+      }
+    }
+
+    // 写入配置文件
+    fs.writeFileSync(configPath, config);
+
+    // 生成自签名证书
+    const reqArgs = [
+      'req',
+      '-new',
+      '-x509',
+      '-days', validityPeriod.toString(),
+      '-key', keyPath,
+      '-out', certPath,
+      '-config', configPath
+    ];
+
+    // 对SM2算法添加SM3摘要支持
+    if (keyAlgorithm === 'sm2') {
+      reqArgs.push('-sm3');
+    }
+
+    await execWithArgs(sslTool, reqArgs);
     // 读取生成的私钥和证书
     const key = fs.readFileSync(keyPath, 'utf8');
     const cert = fs.readFileSync(certPath, 'utf8');
@@ -456,14 +297,11 @@ export async function createRootCertificate(options: CertificateOptions): Promis
     if (fs.existsSync(configPath)) {
       fs.unlinkSync(configPath);
     }
-    if (fs.existsSync(pubKeyPath) && toolType === 'gmssl') {
-      // 保留公钥文件，可能后续需要使用
-    }
 
     return { key, cert };
   } catch (error) {
     // 清理临时文件
-    [keyPath, certPath, configPath, pubKeyPath].forEach(file => {
+    [keyPath, certPath, configPath].forEach(file => {
       if (fs.existsSync(file)) {
         try {
           fs.unlinkSync(file);
@@ -494,11 +332,8 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
     validityPeriod,
     rootCertId,
     keyAlgorithm = 'rsa2048',
-    useGmSSL = false,
     extensions
   } = options;
-
-  // OpenSSL 3.0+ 已支持 SM2，不需要检查 GmSSL
 
   // 创建证书和私钥文件路径
   const keyPath = path.join(CERTS_DIR, `${id}.key`).replace(/\\/g, '/');
@@ -506,153 +341,65 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
   const certPath = path.join(CERTS_DIR, `${id}.crt`).replace(/\\/g, '/');
   const extPath = path.join(CERTS_DIR, `${id}.ext`).replace(/\\/g, '/');
   const configPath = path.join(CERTS_DIR, `${id}.cnf`).replace(/\\/g, '/');
-  const pubKeyPath = path.join(CERTS_DIR, `${id}.pub`).replace(/\\/g, '/');
 
-  const toolType = getSSLToolType(keyAlgorithm);
   const sslTool = getSSLToolPath();
 
   try {
-    if (toolType === 'gmssl') {
-      // ====== 使用GmSSL工具 ======
+    // 1. 生成私钥
+    switch (keyAlgorithm) {
+      case 'rsa4096':
+        await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '4096']);
+        break;
+      case 'ec256':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'ec384':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'ed25519':
+        await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);
+        break;
+      case 'sm2':
+        await execWithArgs(sslTool, ['ecparam', '-name', 'SM2', '-genkey', '-noout', '-out', keyPath]);
+        break;
+      case 'rsa2048':
+      default:
+        await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '2048']);
+        break;
+    }
 
-      // 生成随机密码用于加密私钥
-      const gmsslPassword = randomBytes(16).toString('hex');
+    // 2. 创建证书签名请求(CSR)
+    const subjectString = `/CN=${commonName}/O=${organization}/OU=${organizationalUnit}/C=${country}/ST=${state}/L=${locality}`;
 
-      // 1. 生成私钥
-      if (keyAlgorithm !== 'sm2') {
-        throw new Error('GmSSL只支持SM2密钥算法，请选择SM2算法或使用OpenSSL');
-      }
+    // Create a minimal config file to avoid OpenSSL looking for default config
+    const minimalConfig = `[req]\ndistinguished_name = req_distinguished_name\n[req_distinguished_name]\n`;
+    fs.writeFileSync(configPath, minimalConfig);
 
-      await execWithArgs(sslTool, [
-        'sm2keygen',
-        '-pass', gmsslPassword,
-        '-out', keyPath,
-        '-pubout', pubKeyPath
-      ]);
+    const reqArgs = [
+      'req',
+      '-new',
+      '-key', keyPath,
+      '-out', csrPath,
+      '-subj', subjectString,
+      '-config', configPath,
+      '-nodes'
+    ];
 
-      if (rootCertId) {
-        // 2a. 使用根证书签发子证书
-        const rootCertPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.crt`).replace(/\\/g, '/');
-        const rootKeyPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.key`).replace(/\\/g, '/');
+    // SM2 密钥生成 CSR 时不需要额外参数，OpenSSL 会自动处理
 
-        if (!fs.existsSync(rootCertPath) || !fs.existsSync(rootKeyPath)) {
-          throw new Error(`找不到根证书或根证书私钥: ${rootCertId}`);
-        }
+    await execWithArgs(sslTool, reqArgs);
 
-        // 创建证书签名请求
-        await execWithArgs(sslTool, [
-          'reqgen',
-          '-C', country,
-          '-ST', state,
-          '-L', locality,
-          '-O', organization,
-          '-OU', organizationalUnit,
-          '-CN', commonName,
-          '-key', keyPath,
-          '-pass', gmsslPassword,
-          '-out', csrPath
-        ]);
-
-        // 准备reqsign命令参数
-        const reqSignArgs = [
-          'reqsign',
-          '-in', csrPath,
-          '-serial_len', '12',
-          '-days', validityPeriod.toString(),
-          '-cacert', rootCertPath,
-          '-key', rootKeyPath,
-          '-pass', gmsslPassword,
-          '-out', certPath
-        ];
-
-        // 添加密钥用途选项
-        if (extensions && extensions.keyUsage && extensions.keyUsage.length > 0) {
-          extensions.keyUsage.forEach(usage => {
-            reqSignArgs.push('-key_usage', usage);
-          });
-        }
-
-        // 执行签名请求
-        await execWithArgs(sslTool, reqSignArgs);
-      } else {
-        // 2b. 生成自签名证书
-        await execWithArgs(sslTool, [
-          'certgen',
-          '-C', country,
-          '-ST', state,
-          '-L', locality,
-          '-O', organization,
-          '-OU', organizationalUnit,
-          '-CN', commonName,
-          '-serial_len', '12',
-          '-days', validityPeriod.toString(),
-          '-key', keyPath,
-          '-pass', gmsslPassword,
-          '-out', certPath
-        ]);
-      }
-    } else {
-      // ====== 使用OpenSSL工具 ======
-
-      // 1. 生成私钥
-      switch (keyAlgorithm) {
-        case 'rsa4096':
-          await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '4096']);
-          break;
-        case 'ec256':
-          await execWithArgs(sslTool, ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'ec384':
-          await execWithArgs(sslTool, ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'ed25519':
-          await execWithArgs(sslTool, ['genpkey', '-algorithm', 'ED25519', '-out', keyPath]);
-          break;
-        case 'sm2':
-          // OpenSSL 3.0+ 支持 SM2 曲线
-          await execWithArgs(sslTool, ['ecparam', '-name', 'SM2', '-genkey', '-noout', '-out', keyPath]);
-          break;
-        case 'rsa2048':
-        default:
-          await execWithArgs(sslTool, ['genrsa', '-out', keyPath, '2048']);
-          break;
-      }
-
-      // 2. 创建证书签名请求(CSR)
-      const subjectString = `/CN=${commonName}/O=${organization}/OU=${organizationalUnit}/C=${country}/ST=${state}/L=${locality}`;
-
-      // Create a minimal config file to avoid OpenSSL looking for default config
-      const minimalConfig = `[req]\ndistinguished_name = req_distinguished_name\n[req_distinguished_name]\n`;
-      fs.writeFileSync(configPath, minimalConfig);
-
-      const reqArgs = [
-        'req',
-        '-new',
-        '-key', keyPath,
-        '-out', csrPath,
-        '-subj', subjectString,
-        '-config', configPath,
-        '-nodes'
-      ];
-
-      // SM2 密钥生成 CSR 时不需要额外参数，OpenSSL 会自动处理
-
-      await execWithArgs(sslTool, reqArgs);
-
-      // 3. 处理X509v3扩展
-      if (extensions) {
+    // 3. 处理X509v3扩展
+    if (extensions) {
         // 创建扩展配置文件
         let extConfig = '';
 
-        // 基本扩展
         extConfig += '[req]\n';
         extConfig += 'distinguished_name = req_distinguished_name\n';
         extConfig += 'req_extensions = v3_req\n';
         extConfig += '[req_distinguished_name]\n';
         extConfig += '[v3_req]\n';
-        extConfig += 'basicConstraints = CA:FALSE\n';
 
-        // 如果有基本约束
         if (extensions.basicConstraints) {
           const ca = extensions.basicConstraints.ca ? 'TRUE' : 'FALSE';
           let pathLen = '';
@@ -662,6 +409,8 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
           }
 
           extConfig += `basicConstraints = critical,CA:${ca}${pathLen}\n`;
+        } else {
+          extConfig += 'basicConstraints = CA:FALSE\n';
         }
 
         // 如果有主题备用名称
@@ -692,10 +441,10 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
 
         // 写入扩展配置文件
         fs.writeFileSync(extPath, extConfig);
-      }
+    }
 
-      // 4. 根据是否有根证书决定如何签发证书
-      if (rootCertId) {
+    // 4. 根据是否有根证书决定如何签发证书
+    if (rootCertId) {
         // 使用根证书签发
         const rootCertPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.crt`).replace(/\\/g, '/');
         const rootKeyPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.key`).replace(/\\/g, '/');
@@ -732,7 +481,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
         }
 
         await execWithArgs(sslTool, x509Args);
-      } else {
+    } else {
         // 自签名证书
         const x509Args = [
           'x509',
@@ -754,7 +503,6 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
         }
 
         await execWithArgs(sslTool, x509Args);
-      }
     }
 
     // 读取生成的私钥和证书
@@ -790,7 +538,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
     return { key, cert };
   } catch (error) {
     // 清理临时文件
-    [keyPath, csrPath, certPath, extPath, pubKeyPath, configPath].forEach(file => {
+    [keyPath, csrPath, certPath, extPath, configPath].forEach(file => {
       if (fs.existsSync(file)) {
         try {
           fs.unlinkSync(file);
@@ -823,8 +571,6 @@ export async function importRootCertificate(certData: Buffer, keyData: Buffer) {
     fs.writeFileSync(certPath, certData);
     fs.writeFileSync(keyPath, keyData, { mode: 0o600 });
 
-    // 获取SSL工具路径和类型
-    const toolType = getSSLToolType();
     const sslTool = getSSLToolPath();
 
     // 验证是否为有效的根证书
@@ -832,33 +578,15 @@ export async function importRootCertificate(certData: Buffer, keyData: Buffer) {
     let certInfo = '';
     let isSM2Cert = false;
 
-    if (toolType === 'gmssl') {
-      // 使用GmSSL的certparse命令验证证书
-      try {
-        const { stdout } = await execWithArgs(sslTool, [
-          'certparse',
-          '-in', certPath
-        ]);
+    // 使用 OpenSSL 验证证书
+    try {
+      const { stdout: fullInfo } = await execWithArgs(sslTool, ['x509', '-in', certPath, '-text', '-noout']);
+      certInfo = fullInfo;
 
-        certInfo = stdout;
-        isValidCA = certInfo.includes('CA:TRUE') || certInfo.includes('Certificate Authority');
-        isSM2Cert = certInfo.includes('SM2') || certInfo.includes('SM2-with-SM3');
-      } catch (error) {
-        throw new Error('无法解析证书，可能不是有效的GmSSL证书');
-      }
-    } else {
-      // 使用OpenSSL验证证书
-      try {
-        // 获取完整证书信息
-        const { stdout: fullInfo } = await execWithArgs(sslTool, ['x509', '-in', certPath, '-text', '-noout']);
-        certInfo = fullInfo;
-
-        // 检查是否为CA证书
-        isValidCA = certInfo.includes('CA:TRUE');
-        isSM2Cert = certInfo.includes('SM2') || certInfo.includes('sm2');
-      } catch (error) {
-        throw new Error('无法解析证书，可能不是有效的OpenSSL证书');
-      }
+      isValidCA = certInfo.includes('CA:TRUE');
+      isSM2Cert = certInfo.includes('SM2') || certInfo.includes('sm2');
+    } catch (error) {
+      throw new Error('无法解析证书，可能不是有效的OpenSSL证书');
     }
 
     if (!isValidCA) {
@@ -931,9 +659,9 @@ export async function getAllRootCertificates() {
 
 /**
  * 创建默认根证书（如果不存在）
- * @param useGmSSL 是否使用国密算法生成根证书
+ * @param keyAlgorithm 默认根证书密钥算法
  */
-export async function ensureDefaultRootCertificate(useGmSSL = false): Promise<string> {
+export async function ensureDefaultRootCertificate(keyAlgorithm: string = 'rsa2048'): Promise<string> {
   // 检查是否已有默认根证书
   const rootCertsDir = path.join(process.cwd(), 'data', 'root-certificates');
 
@@ -967,7 +695,7 @@ export async function ensureDefaultRootCertificate(useGmSSL = false): Promise<st
     state: 'Default',
     locality: 'Default',
     validityPeriod: 3650, // 10年有效期
-    keyAlgorithm: useGmSSL ? 'sm2' : 'rsa2048', // 根据参数决定使用国密还是RSA
+    keyAlgorithm,
     extensions: {
       basicConstraints: {
         ca: true,
@@ -1012,7 +740,6 @@ export async function ensureDefaultRootCertificate(useGmSSL = false): Promise<st
 
 /**
  * 将证书转换为不同格式
- * 注意：GmSSL 3.1.1可能不支持某些格式转换
  */
 export async function convertCertificate(certId: string, format: string, isRootCert: boolean = false): Promise<{ data: Buffer; password?: string }> {
   const baseDir = isRootCert ? ROOT_CERTS_DIR : CERTS_DIR;
@@ -1020,33 +747,22 @@ export async function convertCertificate(certId: string, format: string, isRootC
   const keyPath = path.join(baseDir, `${certId}.key`);
   const tempOutput = path.join(baseDir, `${certId}.temp.${format}`);
 
-  // 获取SSL工具类型和路径
-  const toolType = getSSLToolType();
   const sslTool = getSSLToolPath();
 
   try {
-    if (toolType === 'gmssl') {
-      // GmSSL 3.1.1可能不支持某些格式转换
-      if (format.toLowerCase() !== 'pem') {
-        throw new Error(`GmSSL 3.1.1可能不支持转换为${format}格式，请使用PEM格式`);
-      }
+    // 使用OpenSSL进行格式转换
+    // 检查是否是SM2证书
+    const { stdout: certInfo } = await execWithArgs(sslTool, [
+      'x509',
+      '-in', certPath,
+      '-text',
+      '-noout'
+    ]);
 
-      // PEM是默认格式，直接返回证书文件内容
-      return { data: fs.readFileSync(certPath) };
-    } else {
-      // 使用OpenSSL进行格式转换
-      // 检查是否是SM2证书
-      const { stdout: certInfo } = await execWithArgs(sslTool, [
-        'x509',
-        '-in', certPath,
-        '-text',
-        '-noout'
-      ]);
+    const isSM2Cert = certInfo.includes('SM2');
 
-  const isSM2Cert = certInfo.includes('SM2');
-
-      let commandArgs: string[] = [];
-      let pfxPassword: string | undefined;
+    let commandArgs: string[] = [];
+    let pfxPassword: string | undefined;
 
       switch (format.toLowerCase()) {
         case 'pem':
@@ -1137,11 +853,10 @@ export async function convertCertificate(certId: string, format: string, isRootC
         fs.unlinkSync(tempOutput);
       }
 
-      return {
-        data: result,
-        password: (format.toLowerCase() === 'pkcs12' || format.toLowerCase() === 'pfx') ? pfxPassword : undefined
-      };
-    }
+    return {
+      data: result,
+      password: (format.toLowerCase() === 'pkcs12' || format.toLowerCase() === 'pfx') ? pfxPassword : undefined
+    };
   } catch (error) {
     // 清理临时文件
     if (fs.existsSync(tempOutput)) {
@@ -1154,4 +869,4 @@ export async function convertCertificate(certId: string, format: string, isRootC
 
     throw error;
   }
-} 
+}

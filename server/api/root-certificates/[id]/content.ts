@@ -3,6 +3,7 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { validateAndGetId } from '../../utils/validate';
+import { getSSLToolPath } from '../../../utils/certificate';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,7 +29,7 @@ export default defineEventHandler(async (event) => {
   
   try {
     // 使用OpenSSL查看证书内容
-    const { stdout } = await execFileAsync('openssl', ['x509', '-in', certFilePath, '-text', '-noout']);
+    const { stdout } = await execFileAsync(getSSLToolPath(), ['x509', '-in', certFilePath, '-text', '-noout']);
     
     return { 
       success: true, 
@@ -41,4 +42,4 @@ export default defineEventHandler(async (event) => {
       message: '获取根证书内容失败' 
     };
   }
-}); 
+});

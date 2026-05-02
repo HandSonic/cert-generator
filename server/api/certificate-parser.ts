@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
-import { getConfig } from '../utils/certificate';
+import { getSSLToolPath } from '../utils/certificate';
 
 const execFileAsync = promisify(execFile);
 
@@ -10,12 +10,6 @@ const execFileAsync = promisify(execFile);
 const TEMP_DIR = path.join(process.cwd(), 'tmp');
 if (!fs.existsSync(TEMP_DIR)) {
   fs.mkdirSync(TEMP_DIR, { recursive: true });
-}
-
-// 获取OpenSSL或GmSSL工具路径
-function getSSLToolPath() {
-  const config = getConfig();
-  return config.preferGmssl ? (config.gmsslPath || 'gmssl') : (config.opensslPath || 'openssl');
 }
 
 // 在文件顶部添加接口定义
@@ -538,4 +532,4 @@ export default defineEventHandler(async (event) => {
       message: '解析证书失败: ' + (error.message || '未知错误')
     };
   }
-}); 
+});

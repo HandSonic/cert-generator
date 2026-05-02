@@ -1,0 +1,17 @@
+.git
+.idea
+.nuxt
+.output
+.nitro
+.cache
+.omx
+.ace-tool
+node_modules
+dist
+tmp
+logs
+*.log
+.env
+.env.*
+data/*
+!data/.gitkeep

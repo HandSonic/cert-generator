@@ -1,9 +1,9 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { defineEventHandler, getQuery } from 'h3';
-import os from 'os';
+import { getSSLToolPath } from '../../utils/certificate';
 
 export default defineEventHandler(async (event) => {
   try {
@@ -34,10 +34,20 @@ export default defineEventHandler(async (event) => {
     // 临时文件路径
     const tempId = randomUUID();
     const tempCertPath = path.join(tempDir, `${tempId}.cert`);
+    const sslTool = getSSLToolPath();
     
     try {
       // 使用 OpenSSL 获取网站证书
-      execSync(`echo | openssl s_client -servername ${domain} -connect ${domain}:443 2>/dev/null | openssl x509 -outform PEM > ${tempCertPath}`);
+      const fullOutput = execFileSync(
+        sslTool,
+        ['s_client', '-servername', domain, '-connect', `${domain}:443`, '-showcerts'],
+        { input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+      );
+      const certMatch = fullOutput.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
+      if (!certMatch) {
+        throw new Error('无法从输出中提取证书');
+      }
+      fs.writeFileSync(tempCertPath, certMatch[0], 'utf8');
       
       // 检查证书是否成功获取
       if (!fs.existsSync(tempCertPath) || fs.statSync(tempCertPath).size === 0) {
@@ -45,12 +55,12 @@ export default defineEventHandler(async (event) => {
       }
       
       // 解析证书信息
-      const subjectResult = execSync(`openssl x509 -in ${tempCertPath} -noout -subject -nameopt RFC2253`).toString().trim();
-      const issuerResult = execSync(`openssl x509 -in ${tempCertPath} -noout -issuer -nameopt RFC2253`).toString().trim();
-      const datesResult = execSync(`openssl x509 -in ${tempCertPath} -noout -dates`).toString().trim();
+      const subjectResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-subject', '-nameopt', 'RFC2253'], { encoding: 'utf8' }).trim();
+      const issuerResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253'], { encoding: 'utf8' }).trim();
+      const datesResult = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-dates'], { encoding: 'utf8' }).trim();
       
       // 获取完整的证书文本信息（不使用grep）
-      const certText = execSync(`openssl x509 -in ${tempCertPath} -noout -text`).toString().trim();
+      const certText = execFileSync(sslTool, ['x509', '-in', tempCertPath, '-noout', '-text'], { encoding: 'utf8' }).trim();
       
       // 解析主题信息
       const subjectFields = {};
@@ -90,15 +100,15 @@ export default defineEventHandler(async (event) => {
       const validTo = validToMatch ? validToMatch[1].trim() : null;
       
       // 获取公钥和签名算法信息
-      const sigAlgResult = execSync(`openssl x509 -in ${tempCertPath} -noout -text | grep "Signature Algorithm"`).toString().trim();
-      const pubKeyResult = execSync(`openssl x509 -in ${tempCertPath} -noout -text | grep "Public Key Algorithm"`).toString().trim();
+      const sigAlgResult = certText.split('\n').filter(line => line.includes('Signature Algorithm')).join('\n');
+      const pubKeyResult = certText.split('\n').filter(line => line.includes('Public Key Algorithm')).join('\n');
       
       // 检测国密算法
       let keyAlgorithm = 'unknown';
       if (pubKeyResult.includes('SM2')) {
         keyAlgorithm = 'sm2';
       } else if (pubKeyResult.includes('RSA')) {
-        const keyBits = certText.match(/RSA Public-Key: \((\d+) bit\)/);
+        const keyBits = certText.match(/(?:RSA )?Public-Key: \((\d+) bit\)/);
         if (keyBits && keyBits[1]) {
           keyAlgorithm = `rsa${keyBits[1]}`;
         } else {
@@ -284,6 +294,6 @@ function parseExtensionsFromText(certText) {
   if (tlsFeatureMatch && tlsFeatureMatch[0].includes('status_request')) {
     extensions.ocspMustStaple = true;
   }
-  
+
   return extensions;
-} 
+}

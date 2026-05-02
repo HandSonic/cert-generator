@@ -1,25 +1,26 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { getSSLToolPath } from '../utils/certificate';
 
 const execFileAsync = promisify(execFile);
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event);
   const tool = query.tool as string;
-  const toolPath = query.path as string;
+  const toolPath = (query.path as string) || getSSLToolPath();
 
-  if (!tool || !toolPath) {
+  if (!tool) {
     throw createError({
       statusCode: 400,
-      statusMessage: '缺少必要参数: tool 和 path'
+      statusMessage: '缺少必要参数: tool'
     });
   }
 
   // 验证工具类型
-  if (tool !== 'openssl' && tool !== 'gmssl') {
+  if (tool !== 'openssl') {
     throw createError({
       statusCode: 400,
-      statusMessage: '不支持的工具类型，只支持 openssl 或 gmssl'
+      statusMessage: '不支持的工具类型，只支持 openssl'
     });
   }
 
@@ -28,12 +29,8 @@ export default defineEventHandler(async (event) => {
     const { stdout } = await execFileAsync(toolPath, ['version']);
 
     // 验证工具类型
-    if (tool === 'openssl' && !stdout.toLowerCase().includes('openssl')) {
+    if (!stdout.toLowerCase().includes('openssl')) {
       throw new Error('提供的路径不是有效的 OpenSSL 工具');
-    }
-
-    if (tool === 'gmssl' && !stdout.toLowerCase().includes('gmssl')) {
-      throw new Error('提供的路径不是有效的 GmSSL 工具');
     }
 
     return {

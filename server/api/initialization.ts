@@ -25,15 +25,15 @@ export default defineEventHandler(async (event) => {
   } else if (method === 'POST') {
     // 初始化系统，允许设置默认证书类型
     const body = await readBody(event);
-    const useGmSSL = body.useGmSSL === true;
+    const keyAlgorithm = body.keyAlgorithm === 'sm2' ? 'sm2' : 'rsa2048';
     
     // 创建默认证书
     try {
-      const defaultCertId = await ensureDefaultRootCertificate(useGmSSL);
+      const defaultCertId = await ensureDefaultRootCertificate(keyAlgorithm);
       return {
         success: true,
         defaultRootCertId: defaultCertId,
-        message: `系统已初始化，${useGmSSL ? '使用国密SM2算法' : '使用RSA算法'}创建了默认根证书`
+        message: `系统已初始化，${keyAlgorithm === 'sm2' ? '使用国密SM2算法' : '使用RSA算法'}创建了默认根证书`
       };
     } catch (error: any) {
       console.error('初始化系统失败:', error);
@@ -48,4 +48,4 @@ export default defineEventHandler(async (event) => {
     statusCode: 405,
     statusMessage: '不支持的请求方法'
   });
-}); 
+});

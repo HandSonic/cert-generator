@@ -67,12 +67,8 @@ export default defineEventHandler(async (event) => {
       validityPeriod: body.validityPeriod,
       rootCertId: body.rootCertId,
       keyAlgorithm: body.keyAlgorithm || 'rsa2048',
-      extensions: body.extensions || {},
-      useGmSSL: body.forceGmSSL === true
+      extensions: body.extensions || {}
     };
-    
-    // 是否强制使用GmSSL
-    const forceGmSSL = body.forceGmSSL === true;
     
     // 根据是否有rootCertId决定创建自签名证书还是由CA签名的证书
     let result;
@@ -138,4 +134,4 @@ export default defineEventHandler(async (event) => {
       statusMessage: `创建证书失败: ${error.message}`
     });
   }
-}); 
+});

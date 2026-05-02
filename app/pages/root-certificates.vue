@@ -45,7 +45,7 @@ const listLoading = computed(() => listPending.value)
 
 const formData = reactive({
   commonName: '', organization: '', organizationalUnit: '', country: '', state: '', locality: '',
-  validityValue: 10, validityUnit: 'years', keyAlgorithm: 'rsa4096', useGmSSL: false
+  validityValue: 10, validityUnit: 'years', keyAlgorithm: 'rsa4096'
 })
 
 const pasteData = reactive({ cert: '', key: '' })
@@ -139,7 +139,7 @@ function calculateExpiryDate() {
 }
 
 function resetForm() {
-  Object.assign(formData, { commonName: '', organization: '', organizationalUnit: '', country: '', state: '', locality: '', validityValue: 10, validityUnit: 'years', keyAlgorithm: 'rsa4096', useGmSSL: false })
+  Object.assign(formData, { commonName: '', organization: '', organizationalUnit: '', country: '', state: '', locality: '', validityValue: 10, validityUnit: 'years', keyAlgorithm: 'rsa4096' })
 }
 
 async function fetchRootCertificates() {
@@ -265,12 +265,7 @@ async function deleteRootCertificate(id: string) {
         <form @submit.prevent="createRootCertificate" class="space-y-4">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormField label="密钥算法"><USelect v-model="formData.keyAlgorithm" :items="keyAlgorithmOptions" /></UFormField>
-            <UFormField label="使用国密">
-              <div class="flex items-center gap-2 h-9">
-                <UCheckbox v-model="formData.useGmSSL" />
-                <span class="text-sm">使用国密算法(GmSSL)生成证书</span>
-              </div>
-            </UFormField>
+
             <UFormField label="通用名称 (CN)" required><UInput v-model="formData.commonName" placeholder="My Root CA" /></UFormField>
             <UFormField label="组织 (O)"><UInput v-model="formData.organization" placeholder="Your Company, Inc." /></UFormField>
             <UFormField label="组织单位 (OU)"><UInput v-model="formData.organizationalUnit" placeholder="Certificate Authority" /></UFormField>

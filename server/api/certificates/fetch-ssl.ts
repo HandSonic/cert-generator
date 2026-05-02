@@ -1,9 +1,10 @@
 import { defineEventHandler, readBody } from 'h3';
-import { execSync, execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { getSSLToolPath } from '../../utils/certificate';
 
 const execFileAsync = promisify(execFile);
 
@@ -72,20 +73,15 @@ export default defineEventHandler(async (event) => {
     // 创建临时文件来存储证书
     const tmpDir = os.tmpdir();
     const tmpCertPath = path.join(tmpDir, `${host}-${sslPort}-cert.pem`);
+    const sslTool = getSSLToolPath();
 
     try {
-      // 使用openssl获取SSL证书（s_client 需要 shell 重定向，但 host/port 已通过正则验证）
-      let openSslCmd = '';
-      if (process.platform === 'win32') {
-        openSslCmd = `openssl s_client -connect ${host}:${sslPort} -servername ${host} -showcerts < NUL > "${tmpCertPath}.full"`;
-      } else {
-        openSslCmd = `openssl s_client -connect ${host}:${sslPort} -servername ${host} -showcerts </dev/null > "${tmpCertPath}.full"`;
-      }
-
-      execSync(openSslCmd, { stdio: 'ignore' });
-
-      // 从完整输出中提取证书
-      const fullOutput = fs.readFileSync(`${tmpCertPath}.full`, 'utf-8');
+      // 使用 OpenSSL 获取 SSL 证书
+      const fullOutput = execFileSync(
+        sslTool,
+        ['s_client', '-connect', `${host}:${sslPort}`, '-servername', host, '-showcerts'],
+        { input: '', encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
+      );
       const certMatch = fullOutput.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
 
       if (!certMatch) {
@@ -102,10 +98,10 @@ export default defineEventHandler(async (event) => {
       }
 
       // 使用execFile解析证书信息
-      const { stdout: subjectOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
-      const { stdout: issuerOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
-      const { stdout: datesOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-dates']);
-      const { stdout: certText } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-text']);
+      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
+      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
+      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates']);
+      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
 
       // 解析证书主题信息
       const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
@@ -115,9 +111,6 @@ export default defineEventHandler(async (event) => {
 
       // 清理临时文件
       fs.unlinkSync(tmpCertPath);
-      if (fs.existsSync(`${tmpCertPath}.full`)) {
-        fs.unlinkSync(`${tmpCertPath}.full`);
-      }
 
       return {
         success: true,
@@ -132,9 +125,6 @@ export default defineEventHandler(async (event) => {
       // 清理可能存在的临时文件
       if (fs.existsSync(tmpCertPath)) {
         fs.unlinkSync(tmpCertPath);
-      }
-      if (fs.existsSync(`${tmpCertPath}.full`)) {
-        fs.unlinkSync(`${tmpCertPath}.full`);
       }
 
       return {

@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { createHash } from 'crypto';
+import { getSSLToolPath } from '../../utils/certificate';
 
 const execFileAsync = promisify(execFile);
 
@@ -61,6 +62,7 @@ export default defineEventHandler(async (event) => {
     const tmpDir = os.tmpdir();
     const certHash = createHash('md5').update(certContent).digest('hex');
     const tmpCertPath = path.join(tmpDir, `cert-${certHash}.pem`);
+    const sslTool = getSSLToolPath();
     
     try {
       // 将证书内容写入临时文件
@@ -68,18 +70,18 @@ export default defineEventHandler(async (event) => {
       
       // 检查是否是有效的证书
       try {
-        await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-text']);
+        await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
       } catch (error) {
         throw new Error('证书格式无效');
       }
 
-      // 使用openssl解析证书信息
-      const { stdout: subjectOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
-      const { stdout: issuerOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
-      const { stdout: datesOutput } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-dates']);
+      // 使用 OpenSSL 解析证书信息
+      const { stdout: subjectOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-subject', '-nameopt', 'RFC2253']);
+      const { stdout: issuerOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-issuer', '-nameopt', 'RFC2253']);
+      const { stdout: datesOutput } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-dates']);
 
       // 获取完整的证书文本（不使用grep）
-      const { stdout: certText } = await execFileAsync('openssl', ['x509', '-in', tmpCertPath, '-noout', '-text']);
+      const { stdout: certText } = await execFileAsync(sslTool, ['x509', '-in', tmpCertPath, '-noout', '-text']);
       
       // 解析证书主题信息
       const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
@@ -251,6 +253,6 @@ function parseExtensions(text: string): CertificateExtensions {
   if (tlsFeatureMatch && tlsFeatureMatch[0].includes('status_request')) {
     extensions.ocspMustStaple = true;
   }
-  
+
   return extensions;
-} 
+}

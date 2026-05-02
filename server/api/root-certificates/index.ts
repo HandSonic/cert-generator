@@ -57,7 +57,6 @@ export default defineEventHandler(async (event) => {
 
       const validityPeriod = parseInt(body.validityPeriod) || 3650;
       const keyAlgorithm = body.keyAlgorithm || 'rsa2048';
-      const useGmSSL = body.useGmSSL === true;
       
       // 生成根证书
       const certificate = await createRootCertificate({
@@ -69,7 +68,6 @@ export default defineEventHandler(async (event) => {
         locality: body.locality || '',
         validityPeriod,
         keyAlgorithm,
-        useGmSSL,
         extensions: body.extensions,
         id
       });
@@ -92,8 +90,7 @@ export default defineEventHandler(async (event) => {
         expiryDate: expiryDate.toISOString(),
         validityPeriod,
         isRootCA: true,
-        keyAlgorithm,
-        useGmSSL
+        keyAlgorithm
       };
       
       // 保存证书信息到JSON文件
@@ -120,4 +117,4 @@ export default defineEventHandler(async (event) => {
     success: false, 
     message: '不支持的请求方法' 
   };
-}); 
+});

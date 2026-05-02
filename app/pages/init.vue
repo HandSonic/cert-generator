@@ -19,7 +19,7 @@ async function initialize() {
     const res = await fetch('/api/initialization', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ useGmSSL: certType.value === 'sm2' })
+      body: JSON.stringify({ keyAlgorithm: certType.value === 'sm2' ? 'sm2' : 'rsa2048' })
     })
     if (res.ok) {
       toast.add({ title: '初始化成功', color: 'success' })
