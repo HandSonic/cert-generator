@@ -7,8 +7,10 @@ import * as path from 'path';
 import { getSSLToolPath } from './certificate';
 
 const FETCH_TIMEOUT_MS = 10000;
+const OPTIONAL_FETCH_TIMEOUT_MS = 5000;
 const PARSE_TIMEOUT_MS = 5000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
+const GM_TLS_CIPHER = 'ECC-SM2-WITH-SM4-SM3';
 const HOST_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 const DOMAIN_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
 
@@ -19,9 +21,35 @@ export interface RemoteCertificateInfo {
   certText: string;
 }
 
+export type RemoteCertificateKind = 'standard' | 'gm';
+
+export interface RemoteCertificateCollection {
+  kind: RemoteCertificateKind;
+  label: string;
+  protocol: string;
+  host: string;
+  port: number;
+  pems: string[];
+}
+
 interface VerifiedRemoteTarget {
   connectHost: string;
   servername?: string;
+}
+
+interface FetchRemoteCertificateOptions {
+  host: string;
+  port: number;
+  servername?: string;
+  starttls?: string;
+  input?: string;
+}
+
+interface FetchProfile {
+  kind: RemoteCertificateKind;
+  label: string;
+  protocol: string;
+  args: string[];
 }
 
 function isIPv4(value: string) {
@@ -212,36 +240,25 @@ async function runOpenSSL(args: string[], input = '', timeout = PARSE_TIMEOUT_MS
   });
 }
 
-export async function fetchRemoteCertificatePem(options: {
-  host: string;
-  port: number;
-  servername?: string;
-  starttls?: string;
-  input?: string;
-}) {
-  const chain = await fetchRemoteCertificateChainPems(options);
-  return chain[0]!;
-}
-
-export async function fetchRemoteCertificateChainPems(options: {
-  host: string;
-  port: number;
-  servername?: string;
-  starttls?: string;
-  input?: string;
-}) {
-  const target = await resolvePublicRemoteTarget(options.host);
+function buildSClientArgs(options: FetchRemoteCertificateOptions, target: VerifiedRemoteTarget, profile: FetchProfile) {
   const servername = options.servername || target.servername;
-
-  const args = ['s_client', '-connect', `${target.connectHost}:${options.port}`, '-showcerts'];
+  const args = ['s_client', '-connect', `${target.connectHost}:${options.port}`, '-showcerts', ...profile.args];
   if (servername) {
     args.push('-servername', servername);
   }
   if (options.starttls) {
     args.push('-starttls', options.starttls);
   }
+  return args;
+}
 
-  const output = await runOpenSSL(args, options.input || '', FETCH_TIMEOUT_MS);
+async function fetchRemoteCertificateChainWithProfile(
+  options: FetchRemoteCertificateOptions,
+  profile: FetchProfile,
+  timeout = FETCH_TIMEOUT_MS
+) {
+  const target = await resolvePublicRemoteTarget(options.host);
+  const output = await runOpenSSL(buildSClientArgs(options, target, profile), options.input || '', timeout);
   const certMatches = [...output.matchAll(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)]
     .map(match => match[0]);
   if (!certMatches.length) {
@@ -249,6 +266,121 @@ export async function fetchRemoteCertificateChainPems(options: {
   }
 
   return certMatches;
+}
+
+function normalizePemChain(pems: string[]) {
+  return pems.map(pem => pem.replace(/\s+/g, '')).join('|');
+}
+
+function getGmProbePorts(options: FetchRemoteCertificateOptions) {
+  const ports = new Set<number>([options.port]);
+  if (!options.starttls && options.port === 443) {
+    ports.add(4433);
+  }
+  return [...ports];
+}
+
+function getGmFetchProfiles(): FetchProfile[] {
+  return [
+    {
+      kind: 'gm',
+      label: '国密证书',
+      protocol: 'TLCP/NTLS',
+      args: ['-cipher', GM_TLS_CIPHER, '-enable_ntls', '-ntls']
+    },
+    {
+      kind: 'gm',
+      label: '国密证书',
+      protocol: 'TLCP/NTLS',
+      args: ['-enable_ntls', '-ntls']
+    },
+    {
+      kind: 'gm',
+      label: '国密证书',
+      protocol: 'TLCP',
+      args: ['-tlcp', '-cipher', GM_TLS_CIPHER]
+    },
+    {
+      kind: 'gm',
+      label: '国密证书',
+      protocol: 'TLCP',
+      args: ['-tlcp']
+    }
+  ];
+}
+
+export async function fetchRemoteCertificatePem(options: FetchRemoteCertificateOptions) {
+  const chain = await fetchRemoteCertificateChainPems(options);
+  return chain[0]!;
+}
+
+export async function fetchRemoteCertificateChainPems(options: FetchRemoteCertificateOptions) {
+  return await fetchRemoteCertificateChainWithProfile(options, {
+    kind: 'standard',
+    label: '标准证书',
+    protocol: 'TLS',
+    args: []
+  });
+}
+
+export async function fetchRemoteCertificateCollections(options: FetchRemoteCertificateOptions & {
+  includeGm?: boolean;
+}) {
+  const collections: RemoteCertificateCollection[] = [];
+  const seenChains = new Set<string>();
+  let firstError: Error | null = null;
+
+  try {
+    const pems = await fetchRemoteCertificateChainPems(options);
+    collections.push({
+      kind: 'standard',
+      label: '标准证书',
+      protocol: options.starttls ? `STARTTLS ${options.starttls}` : 'TLS',
+      host: options.host,
+      port: options.port,
+      pems
+    });
+    seenChains.add(normalizePemChain(pems));
+  } catch (error: any) {
+    firstError = error instanceof Error ? error : new Error(error?.message || '标准证书获取失败');
+  }
+
+  if (options.includeGm !== false && !options.starttls) {
+    for (const port of getGmProbePorts(options)) {
+      for (const profile of getGmFetchProfiles()) {
+        try {
+          const pems = await fetchRemoteCertificateChainWithProfile(
+            { ...options, port },
+            profile,
+            OPTIONAL_FETCH_TIMEOUT_MS
+          );
+          const chainKey = normalizePemChain(pems);
+          if (seenChains.has(chainKey)) {
+            continue;
+          }
+
+          collections.push({
+            kind: 'gm',
+            label: profile.label,
+            protocol: profile.protocol,
+            host: options.host,
+            port,
+            pems
+          });
+          seenChains.add(chainKey);
+          break;
+        } catch {
+          // Optional GM/TLCP probes are best-effort. Standard OpenSSL often lacks these flags.
+        }
+      }
+    }
+  }
+
+  if (!collections.length) {
+    throw firstError || new Error('无法获取远程证书');
+  }
+
+  return collections;
 }
 
 export async function parseRemoteCertificatePem(pem: string): Promise<RemoteCertificateInfo> {

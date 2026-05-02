@@ -1,4 +1,4 @@
-import { fetchAndParseRemoteCertificate, validateRemoteHost } from '../../utils/remote-cert-fetch';
+import { fetchRemoteCertificateCollections, parseRemoteCertificatePem, validateRemoteHost } from '../../utils/remote-cert-fetch';
 
 // 合法域名正则（防止命令注入）
 
@@ -26,6 +26,12 @@ interface CertificateExtensions {
 
 interface CertificateInfo extends CertificateSubjectInfo {
   extensions: CertificateExtensions;
+  keyAlgorithm: string;
+  certificateType: 'standard' | 'gm';
+  certificateTypeLabel: string;
+  protocol: string;
+  port: number;
+  chainLength: number;
 }
 
 interface RequestBody {
@@ -39,24 +45,49 @@ export default defineEventHandler(async (event) => {
     const safeDomain = validateRemoteHost(domain, true);
 
     try {
-      const { subjectOutput, certText } = await fetchAndParseRemoteCertificate({
+      const collections = await fetchRemoteCertificateCollections({
         host: safeDomain,
         port: 443,
-        servername: safeDomain
+        servername: safeDomain,
+        includeGm: true
       });
 
-      // 解析证书主题信息
-      const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
+      const certificates: CertificateInfo[] = [];
 
-      // 解析扩展
-      const extensions = parseExtensions(certText);
+      for (const collection of collections) {
+        const leafPem = collection.pems[0];
+        if (!leafPem) continue;
+
+        const { subjectOutput, certText } = await parseRemoteCertificatePem(leafPem);
+
+        // 解析证书主题信息
+        const subjectInfo = parseSubjectOrIssuer(subjectOutput.replace('subject=', '').trim());
+
+        // 解析扩展
+        const extensions = parseExtensions(certText);
+
+        certificates.push({
+          ...subjectInfo,
+          extensions,
+          keyAlgorithm: detectKeyAlgorithm(certText),
+          certificateType: collection.kind === 'gm' ? 'gm' : 'standard',
+          certificateTypeLabel: collection.kind === 'gm' ? '国密证书' : '标准证书',
+          protocol: collection.protocol,
+          port: collection.port,
+          chainLength: collection.pems.length
+        });
+      }
+
+      if (!certificates.length) {
+        throw new Error('未能解析远程证书');
+      }
 
       return {
         success: true,
         certificate: {
-          ...subjectInfo,
-          extensions
-        } as CertificateInfo
+          ...certificates[0]
+        } as CertificateInfo,
+        certificates
       };
     } catch (error: any) {
       console.error('获取证书失败:', error);
@@ -119,6 +150,26 @@ function parseSubjectOrIssuer(str: string): CertificateSubjectInfo {
   }
 
   return result;
+}
+
+function detectKeyAlgorithm(certText: string) {
+  if (/^\s*Public Key Algorithm:\s*SM2\b/im.test(certText) || /^\s*ASN1 OID:\s*SM2\b/im.test(certText)) {
+    return 'sm2';
+  }
+
+  if (/id-ecPublicKey|ASN1 OID:\s*(?:prime256v1|secp384r1|secp521r1)/i.test(certText)) {
+    return 'ec';
+  }
+
+  if (/ED25519/i.test(certText)) {
+    return 'ed25519';
+  }
+
+  if (/rsaEncryption/i.test(certText)) {
+    return 'rsa';
+  }
+
+  return 'unknown';
 }
 
 // 解析扩展

@@ -8,6 +8,8 @@ const selectedTemplate = ref('')
 const domainToFetch = ref('')
 const fetchingCertInfo = ref(false)
 const fetchError = ref('')
+const fetchedCertificateOptions = ref<any[]>([])
+const selectedFetchedCertificateType = ref('')
 
 const formData = reactive({
   rootCertId: '',
@@ -170,23 +172,31 @@ async function fetchCertificateInfo() {
   if (!domainToFetch.value) { toast.add({ title: '请输入域名', color: 'error' }); return }
   fetchingCertInfo.value = true
   fetchError.value = ''
+  fetchedCertificateOptions.value = []
+  selectedFetchedCertificateType.value = ''
   try {
-    const res = await $fetch<{ success: boolean; message?: string; certificate?: any }>('/api/certificates/fetch-from-domain', {
+    const res = await $fetch<{ success: boolean; message?: string; certificate?: any; certificates?: any[] }>('/api/certificates/fetch-from-domain', {
       method: 'POST', body: { domain: domainToFetch.value }
     })
-    if (res.success && res.certificate) {
-      const cert = res.certificate
-      formData.commonName = cert.commonName || ''
-      formData.organization = cert.organization || ''
-      formData.organizationalUnit = cert.organizationalUnit || ''
-      formData.country = cert.country || ''
-      formData.state = cert.state || ''
-      formData.locality = cert.locality || ''
+    const candidates = Array.isArray(res.certificates) && res.certificates.length
+      ? res.certificates
+      : res.certificate
+      ? [res.certificate]
+      : []
 
-      const san = cert.extensions?.subjectAltName
-      if (Array.isArray(san) && san.length) extensions.subjectAltName = san
+    if (res.success && candidates.length) {
+      fetchedCertificateOptions.value = candidates
+      const preferredType = isSM2Algorithm(formData.keyAlgorithm) ? 'gm' : 'standard'
+      const cert = candidates.find(candidate => candidate.certificateType === preferredType) || candidates[0]
+      selectedFetchedCertificateType.value = cert.certificateType || ''
+      applyFetchedCertificateInfo(cert)
 
-      toast.add({ title: '成功获取证书信息', color: 'success' })
+      const types = candidates.map(candidate => candidate.certificateTypeLabel || candidate.certificateType).filter(Boolean).join('、')
+      toast.add({
+        title: '成功获取证书信息',
+        description: types ? `已获取：${types}` : undefined,
+        color: 'success'
+      })
     } else {
       fetchError.value = res.message || '获取失败'
     }
@@ -234,6 +244,25 @@ async function generateCertificate() {
   }
 }
 
+function applyFetchedCertificateInfo(cert: any) {
+  if (!cert) return
+  formData.commonName = cert.commonName || ''
+  formData.organization = cert.organization || ''
+  formData.organizationalUnit = cert.organizationalUnit || ''
+  formData.country = cert.country || ''
+  formData.state = cert.state || ''
+  formData.locality = cert.locality || ''
+
+  const san = cert.extensions?.subjectAltName
+  if (Array.isArray(san) && san.length) extensions.subjectAltName = san
+}
+
+function selectFetchedCertificate(type: string) {
+  selectedFetchedCertificateType.value = type
+  const cert = fetchedCertificateOptions.value.find(candidate => candidate.certificateType === type)
+  applyFetchedCertificateInfo(cert)
+}
+
 onMounted(fetchRootCertificates)
 </script>
 
@@ -259,8 +288,25 @@ onMounted(fetchRootCertificates)
                 <UInput v-model="domainToFetch" placeholder="输入域名 (如 example.com)" class="min-w-0 flex-1" />
                 <UButton @click="fetchCertificateInfo" :loading="fetchingCertInfo" icon="i-lucide-download">提取</UButton>
               </div>
+              <div v-if="fetchedCertificateOptions.length > 1" class="mt-3 flex flex-wrap gap-2">
+                <UButton
+                  v-for="cert in fetchedCertificateOptions"
+                  :key="cert.certificateType"
+                  type="button"
+                  size="xs"
+                  :color="selectedFetchedCertificateType === cert.certificateType ? 'primary' : 'neutral'"
+                  :variant="selectedFetchedCertificateType === cert.certificateType ? 'soft' : 'outline'"
+                  @click="selectFetchedCertificate(cert.certificateType)"
+                >
+                  {{ cert.certificateTypeLabel || cert.certificateType }}
+                  <span class="text-xs opacity-70"> {{ cert.protocol }}:{{ cert.port }}</span>
+                </UButton>
+              </div>
               <template #hint>
                 <span v-if="fetchError" class="text-red-500">{{ fetchError }}</span>
+                <span v-else-if="fetchedCertificateOptions.length">
+                  已获取 {{ fetchedCertificateOptions.map(cert => cert.certificateTypeLabel || cert.certificateType).join('、') }}
+                </span>
               </template>
             </UFormField>
           </div>

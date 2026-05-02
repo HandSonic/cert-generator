@@ -9,6 +9,28 @@ interface CertificateInfo {
   type: string
   raw: string
   parsed: any
+  collections?: CertificateCollectionInfo[]
+}
+
+interface CertificateCollectionInfo {
+  kind: string
+  label: string
+  protocol: string
+  host: string
+  port: number
+  type: string
+  raw: string
+  parsed: any
+}
+
+interface RemoteCertificateCollection {
+  kind: string
+  label: string
+  protocol: string
+  host: string
+  port: number
+  pem: string
+  chain: string[]
 }
 
 const inputMode = ref<InputMode>('remote')
@@ -52,7 +74,24 @@ const canSubmit = computed(() => {
 })
 
 const submitLabel = computed(() => inputMode.value === 'remote' ? '获取并解析' : '解析证书')
-const activeChain = computed(() => getCertificateChain(certificateInfo.value?.parsed))
+const certificateCollections = computed(() => {
+  if (certificateInfo.value?.collections?.length) {
+    return certificateInfo.value.collections
+  }
+
+  return certificateInfo.value
+    ? [{
+        kind: 'standard',
+        label: '标准证书',
+        protocol: 'TLS',
+        host: '',
+        port: 0,
+        type: certificateInfo.value.type,
+        raw: certificateInfo.value.raw,
+        parsed: certificateInfo.value.parsed
+      }]
+    : []
+})
 
 function selectInputMode(mode: InputMode) {
   inputMode.value = mode
@@ -108,7 +147,7 @@ function handleFileChange(e: Event) {
   reader.readAsText(file)
 }
 
-async function submitCertificateForParsing(options: { content?: string; file?: File | null; type?: string }) {
+async function parseCertificateContent(options: { content?: string; file?: File | null; type?: string }) {
   const content = options.content || ''
   const file = options.file || null
   if (!content.trim() && !file) {
@@ -133,14 +172,18 @@ async function submitCertificateForParsing(options: { content?: string; file?: F
 
   if (res.success && res.data) {
     const d = res.data
-    certificateInfo.value = {
+    return {
       type: d.type === 'x509' ? 'certificate' : d.type,
       raw: d.text || '',
       parsed: d.parsed || {}
     }
-  } else {
-    throw new Error(res.message || '解析失败')
   }
+
+  throw new Error(res.message || '解析失败')
+}
+
+async function submitCertificateForParsing(options: { content?: string; file?: File | null; type?: string }) {
+  certificateInfo.value = await parseCertificateContent(options)
 }
 
 async function parseCertificate() {
@@ -152,7 +195,13 @@ async function parseCertificate() {
       const res = await $fetch<{
         success: boolean;
         message?: string;
-        certificate?: { pem: string; host: string; port: number; url: string };
+        certificate?: {
+          pem: string;
+          host: string;
+          port: number;
+          url: string;
+          collections?: RemoteCertificateCollection[];
+        };
       }>('/api/certificate-viewer/fetch-remote', {
         method: 'POST',
         body: { target: remoteTarget.value }
@@ -166,7 +215,36 @@ async function parseCertificate() {
       fileType.value = 'cert'
       clearUploadedFile()
       sourceDescription.value = `远程站点：${res.certificate.url}`
-      await submitCertificateForParsing({ content: res.certificate.pem, type: 'x509' })
+      const remoteCollections = Array.isArray(res.certificate.collections) && res.certificate.collections.length
+        ? res.certificate.collections
+        : [{
+            kind: 'standard',
+            label: '标准证书',
+            protocol: 'TLS',
+            host: res.certificate.host,
+            port: res.certificate.port,
+            pem: res.certificate.pem,
+            chain: res.certificate.chain || []
+          }]
+      const parsedCollections: CertificateCollectionInfo[] = []
+
+      for (const collection of remoteCollections) {
+        const parsedCollection = await parseCertificateContent({ content: collection.pem, type: 'x509' })
+        parsedCollections.push({
+          kind: collection.kind,
+          label: collection.label,
+          protocol: collection.protocol,
+          host: collection.host,
+          port: collection.port,
+          ...parsedCollection
+        })
+      }
+
+      certificateInfo.value = {
+        ...parsedCollections[0]!,
+        raw: parsedCollections.map(collection => collection.raw).join('\n\n'),
+        collections: parsedCollections
+      }
       toast.add({ title: '已获取并解析远程证书', color: 'success' })
     } else if (inputMode.value === 'upload') {
       sourceDescription.value = uploadedFile.value ? `上传文件：${uploadedFile.value.name}` : ''
@@ -234,6 +312,15 @@ function getLocationText(name: Record<string, string> | undefined) {
     getNameValue(name, ['ST', '省/州']),
     getNameValue(name, ['C', '国家'])
   ].filter(v => v !== '-').join(', ') || '-'
+}
+
+function getCertificateKindBadge(collection: CertificateCollectionInfo) {
+  return collection.kind === 'gm' ? '国密证书' : '标准证书'
+}
+
+function getCollectionEndpoint(collection: CertificateCollectionInfo) {
+  if (!collection.host) return collection.protocol
+  return `${collection.protocol} / ${collection.host}${collection.port ? `:${collection.port}` : ''}`
 }
 
 async function copyRaw() {
@@ -386,117 +473,140 @@ async function copyRaw() {
           </div>
 
           <template v-if="certificateInfo.type === 'certificate'">
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
-                <div class="text-xs text-gray-500">生效日期</div>
-                <div class="mt-1 text-sm font-medium text-gray-950 dark:text-white">{{ formatDate(certificateInfo.parsed.validFrom) }}</div>
-              </div>
-              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
-                <div class="text-xs text-gray-500">过期日期</div>
-                <div class="mt-1 text-sm font-medium" :class="{ 'text-red-500': new Date() > new Date(certificateInfo.parsed.validTo) }">
-                  {{ formatDate(certificateInfo.parsed.validTo) }}
+            <div class="space-y-5">
+              <div
+                v-for="collection in certificateCollections"
+                :key="`${collection.kind}-${collection.protocol}-${collection.port}`"
+                class="rounded-lg border border-gray-200 dark:border-gray-800"
+              >
+                <div class="flex flex-col gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <h4 class="text-sm font-semibold text-gray-950 dark:text-white">{{ collection.label }}</h4>
+                      <UBadge :color="collection.kind === 'gm' ? 'warning' : 'primary'" variant="subtle" size="xs">
+                        {{ getCertificateKindBadge(collection) }}
+                      </UBadge>
+                    </div>
+                    <div class="mt-1 break-all text-xs text-gray-500 dark:text-gray-400">{{ getCollectionEndpoint(collection) }}</div>
+                  </div>
+                  <UBadge color="neutral" variant="subtle" size="xs">{{ getCertificateChain(collection.parsed).length }} 张证书</UBadge>
                 </div>
-              </div>
-              <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
-                <div class="text-xs text-gray-500">签名算法</div>
-                <div class="mt-1 break-all font-mono text-xs text-gray-950 dark:text-white">{{ certificateInfo.parsed.signatureAlgorithm || '-' }}</div>
-              </div>
-            </div>
 
-            <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
-                <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">主体信息</h4>
-                <dl class="space-y-2 text-sm">
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
-                    <dt class="text-gray-500">CN</dt>
-                    <dd class="min-w-0 break-words font-medium">{{ getNameValue(certificateInfo.parsed.subject, ['CN', '通用名称']) }}</dd>
-                  </div>
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
-                    <dt class="text-gray-500">O</dt>
-                    <dd class="min-w-0 break-words">{{ getOrganizationName(certificateInfo.parsed.subject) }}</dd>
-                  </div>
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
-                    <dt class="text-gray-500">OU</dt>
-                    <dd class="min-w-0 break-words">{{ getNameValue(certificateInfo.parsed.subject, ['OU', '组织单位']) }}</dd>
-                  </div>
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
-                    <dt class="text-gray-500">位置</dt>
-                    <dd class="min-w-0 break-words">{{ getLocationText(certificateInfo.parsed.subject) }}</dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
-                <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">颁发者信息</h4>
-                <dl class="space-y-2 text-sm">
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
-                    <dt class="text-gray-500">CN</dt>
-                    <dd class="min-w-0 break-words font-medium">{{ getNameValue(certificateInfo.parsed.issuer, ['CN', '通用名称']) }}</dd>
-                  </div>
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
-                    <dt class="text-gray-500">O</dt>
-                    <dd class="min-w-0 break-words">{{ getOrganizationName(certificateInfo.parsed.issuer) }}</dd>
-                  </div>
-                  <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
-                    <dt class="text-gray-500">OU</dt>
-                    <dd class="min-w-0 break-words">{{ getNameValue(certificateInfo.parsed.issuer, ['OU', '组织单位']) }}</dd>
-                  </div>
-                </dl>
-              </div>
-            </div>
-
-            <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
-              <h4 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">序列号</h4>
-              <div class="break-all font-mono text-xs text-gray-700 dark:text-gray-300">{{ certificateInfo.parsed.serialNumber || '-' }}</div>
-            </div>
-
-            <div v-if="activeChain.length" class="rounded-lg border border-gray-200 dark:border-gray-800">
-              <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
-                <h4 class="text-sm font-semibold text-gray-950 dark:text-white">证书链</h4>
-                <UBadge color="neutral" variant="subtle" size="xs">{{ activeChain.length }} 张证书</UBadge>
-              </div>
-              <div class="divide-y divide-gray-200 dark:divide-gray-800">
-                <div
-                  v-for="(cert, index) in activeChain"
-                  :key="`${cert.serialNumber || index}-${index}`"
-                  class="grid gap-4 p-4 md:grid-cols-[150px_minmax(0,1fr)]"
-                >
-                  <div class="flex items-start gap-3">
-                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-50 text-sm font-semibold text-primary dark:bg-primary-950/40">
-                      {{ index + 1 }}
+                <div class="space-y-5 p-4">
+                  <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                      <div class="text-xs text-gray-500">生效日期</div>
+                      <div class="mt-1 text-sm font-medium text-gray-950 dark:text-white">{{ formatDate(collection.parsed.validFrom) }}</div>
                     </div>
-                    <div class="min-w-0">
-                      <div class="text-sm font-medium text-gray-950 dark:text-white">{{ getChainRoleLabel(index, activeChain.length) }}</div>
-                      <div class="mt-1 text-xs text-gray-500">{{ getChainRoleHint(index, activeChain.length) }}</div>
+                    <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                      <div class="text-xs text-gray-500">过期日期</div>
+                      <div class="mt-1 text-sm font-medium" :class="{ 'text-red-500': new Date() > new Date(collection.parsed.validTo) }">
+                        {{ formatDate(collection.parsed.validTo) }}
+                      </div>
+                    </div>
+                    <div class="rounded-lg bg-gray-50 p-4 dark:bg-gray-950/60">
+                      <div class="text-xs text-gray-500">签名算法</div>
+                      <div class="mt-1 break-all font-mono text-xs text-gray-950 dark:text-white">{{ collection.parsed.signatureAlgorithm || '-' }}</div>
                     </div>
                   </div>
 
-                  <div class="min-w-0 space-y-3">
-                    <div>
-                      <div class="text-sm font-semibold text-gray-950 dark:text-white">{{ getDisplayName(cert.subject) }}</div>
-                      <div v-if="hasOrganizationName(cert.subject)" class="mt-1 break-words text-xs text-gray-600 dark:text-gray-300">
-                        {{ getOrganizationName(cert.subject) }}
-                      </div>
-                      <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                        由 {{ getDisplayName(cert.issuer) }} 签发
-                      </div>
+                  <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                    <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+                      <h5 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">主体信息</h5>
+                      <dl class="space-y-2 text-sm">
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                          <dt class="text-gray-500">CN</dt>
+                          <dd class="min-w-0 break-words font-medium">{{ getNameValue(collection.parsed.subject, ['CN', '通用名称']) }}</dd>
+                        </div>
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                          <dt class="text-gray-500">O</dt>
+                          <dd class="min-w-0 break-words">{{ getOrganizationName(collection.parsed.subject) }}</dd>
+                        </div>
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                          <dt class="text-gray-500">OU</dt>
+                          <dd class="min-w-0 break-words">{{ getNameValue(collection.parsed.subject, ['OU', '组织单位']) }}</dd>
+                        </div>
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
+                          <dt class="text-gray-500">位置</dt>
+                          <dd class="min-w-0 break-words">{{ getLocationText(collection.parsed.subject) }}</dd>
+                        </div>
+                      </dl>
                     </div>
-                    <div class="grid gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
-                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
-                        <div class="text-gray-500">生效</div>
-                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validFrom) }}</div>
-                      </div>
-                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
-                        <div class="text-gray-500">过期</div>
-                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validTo) }}</div>
-                      </div>
-                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
-                        <div class="text-gray-500">序列号</div>
-                        <div class="mt-1 break-all font-mono text-gray-900 dark:text-white">{{ cert.serialNumber || '-' }}</div>
-                      </div>
-                      <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
-                        <div class="text-gray-500">位置</div>
-                        <div class="mt-1 break-words text-gray-900 dark:text-white">{{ getLocationText(cert.subject) }}</div>
+
+                    <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+                      <h5 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">颁发者信息</h5>
+                      <dl class="space-y-2 text-sm">
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                          <dt class="text-gray-500">CN</dt>
+                          <dd class="min-w-0 break-words font-medium">{{ getNameValue(collection.parsed.issuer, ['CN', '通用名称']) }}</dd>
+                        </div>
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 border-b border-gray-100 py-1 dark:border-gray-800">
+                          <dt class="text-gray-500">O</dt>
+                          <dd class="min-w-0 break-words">{{ getOrganizationName(collection.parsed.issuer) }}</dd>
+                        </div>
+                        <div class="grid grid-cols-[48px_minmax(0,1fr)] gap-4 py-1">
+                          <dt class="text-gray-500">OU</dt>
+                          <dd class="min-w-0 break-words">{{ getNameValue(collection.parsed.issuer, ['OU', '组织单位']) }}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </div>
+
+                  <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+                    <h5 class="mb-3 text-sm font-semibold text-gray-950 dark:text-white">序列号</h5>
+                    <div class="break-all font-mono text-xs text-gray-700 dark:text-gray-300">{{ collection.parsed.serialNumber || '-' }}</div>
+                  </div>
+
+                  <div v-if="getCertificateChain(collection.parsed).length" class="rounded-lg border border-gray-200 dark:border-gray-800">
+                    <div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+                      <h5 class="text-sm font-semibold text-gray-950 dark:text-white">证书链</h5>
+                      <UBadge color="neutral" variant="subtle" size="xs">{{ getCertificateChain(collection.parsed).length }} 张证书</UBadge>
+                    </div>
+                    <div class="divide-y divide-gray-200 dark:divide-gray-800">
+                      <div
+                        v-for="(cert, index) in getCertificateChain(collection.parsed)"
+                        :key="`${collection.kind}-${cert.serialNumber || index}-${index}`"
+                        class="grid gap-4 p-4 md:grid-cols-[150px_minmax(0,1fr)]"
+                      >
+                        <div class="flex items-start gap-3">
+                          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-50 text-sm font-semibold text-primary dark:bg-primary-950/40">
+                            {{ index + 1 }}
+                          </div>
+                          <div class="min-w-0">
+                            <div class="text-sm font-medium text-gray-950 dark:text-white">{{ getChainRoleLabel(index, getCertificateChain(collection.parsed).length) }}</div>
+                            <div class="mt-1 text-xs text-gray-500">{{ getChainRoleHint(index, getCertificateChain(collection.parsed).length) }}</div>
+                          </div>
+                        </div>
+
+                        <div class="min-w-0 space-y-3">
+                          <div>
+                            <div class="text-sm font-semibold text-gray-950 dark:text-white">{{ getDisplayName(cert.subject) }}</div>
+                            <div v-if="hasOrganizationName(cert.subject)" class="mt-1 break-words text-xs text-gray-600 dark:text-gray-300">
+                              {{ getOrganizationName(cert.subject) }}
+                            </div>
+                            <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                              由 {{ getDisplayName(cert.issuer) }} 签发
+                            </div>
+                          </div>
+                          <div class="grid gap-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
+                            <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                              <div class="text-gray-500">生效</div>
+                              <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validFrom) }}</div>
+                            </div>
+                            <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                              <div class="text-gray-500">过期</div>
+                              <div class="mt-1 break-words text-gray-900 dark:text-white">{{ formatDate(cert.validTo) }}</div>
+                            </div>
+                            <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                              <div class="text-gray-500">序列号</div>
+                              <div class="mt-1 break-all font-mono text-gray-900 dark:text-white">{{ cert.serialNumber || '-' }}</div>
+                            </div>
+                            <div class="rounded-md bg-gray-50 p-3 dark:bg-gray-950/60">
+                              <div class="text-gray-500">位置</div>
+                              <div class="mt-1 break-words text-gray-900 dark:text-white">{{ getLocationText(cert.subject) }}</div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>

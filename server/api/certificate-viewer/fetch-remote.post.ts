@@ -1,4 +1,4 @@
-import { fetchRemoteCertificateChainPems, validateRemoteHost, validateRemotePort } from '../../utils/remote-cert-fetch';
+import { fetchRemoteCertificateCollections, validateRemoteHost, validateRemotePort } from '../../utils/remote-cert-fetch';
 
 interface RequestBody {
   target?: string;
@@ -39,18 +39,31 @@ export default defineEventHandler(async (event) => {
   try {
     const { target } = await readBody<RequestBody>(event);
     const { host, port } = parseRemoteTarget(target);
-    const chain = await fetchRemoteCertificateChainPems({
+    const collections = await fetchRemoteCertificateCollections({
       host,
       port,
-      servername: host
+      servername: host,
+      includeGm: true
     });
-    const pem = chain.join('\n\n');
+    const chain = collections[0]?.pems || [];
+    const pem = collections
+      .flatMap(collection => collection.pems)
+      .join('\n\n');
 
     return {
       success: true,
       certificate: {
         pem,
         chain,
+        collections: collections.map(collection => ({
+          kind: collection.kind,
+          label: collection.label,
+          protocol: collection.protocol,
+          host: collection.host,
+          port: collection.port,
+          pem: collection.pems.join('\n\n'),
+          chain: collection.pems
+        })),
         host,
         port,
         url: `https://${host}${port === 443 ? '' : `:${port}`}`
