@@ -159,6 +159,22 @@ function certificateInfoUsesSM2Key(certInfo: string): boolean {
     || /^\s*ASN1 OID:\s*SM2\b/im.test(certInfo);
 }
 
+function keyAlgorithmUsesSM2(keyAlgorithm: string | undefined): boolean {
+  return (keyAlgorithm || '').toLowerCase() === 'sm2';
+}
+
+function assertGmChainCompatibility(subjectKeyAlgorithm: string | undefined, issuerUsesSM2Key: boolean) {
+  const subjectUsesSM2 = keyAlgorithmUsesSM2(subjectKeyAlgorithm);
+
+  if (subjectUsesSM2 && !issuerUsesSM2Key) {
+    throw new Error('国密 SM2 证书必须由 SM2 根证书签发，不能使用 RSA/ECC/Ed25519 根证书签发');
+  }
+
+  if (!subjectUsesSM2 && issuerUsesSM2Key) {
+    throw new Error('SM2 国密根证书只能签发 SM2 证书，不能签发 RSA/ECC/Ed25519 证书');
+  }
+}
+
 /**
  * 生成根证书
  * @param options 根证书选项
@@ -350,6 +366,23 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
   const sslTool = getSSLToolPath();
 
   try {
+    let rootCertPath = '';
+    let rootKeyPath = '';
+    let isSM2Root = false;
+
+    if (rootCertId) {
+      rootCertPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.crt`).replace(/\\/g, '/');
+      rootKeyPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.key`).replace(/\\/g, '/');
+
+      if (!fs.existsSync(rootCertPath) || !fs.existsSync(rootKeyPath)) {
+        throw new Error(`找不到根证书或根证书私钥: ${rootCertId}`);
+      }
+
+      const { stdout: rootCertInfo } = await execWithArgs(sslTool, ['x509', '-in', rootCertPath, '-text', '-noout']);
+      isSM2Root = certificateInfoUsesSM2Key(rootCertInfo);
+      assertGmChainCompatibility(keyAlgorithm, isSM2Root);
+    }
+
     // 1. 生成私钥
     switch (keyAlgorithm) {
       case 'rsa4096':
@@ -451,19 +484,6 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
     // 4. 根据是否有根证书决定如何签发证书
     if (rootCertId) {
         // 使用根证书签发
-        const rootCertPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.crt`).replace(/\\/g, '/');
-        const rootKeyPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.key`).replace(/\\/g, '/');
-
-        // 检查根证书是否存在
-        if (!fs.existsSync(rootCertPath) || !fs.existsSync(rootKeyPath)) {
-          throw new Error(`找不到根证书或根证书私钥: ${rootCertId}`);
-        }
-
-        // 获取根证书信息
-        const { stdout: rootCertInfo } = await execWithArgs(sslTool, ['x509', '-in', rootCertPath, '-text', '-noout']);
-        const isSM2Root = certificateInfoUsesSM2Key(rootCertInfo);
-
-        // 使用根证书签发证书
         const x509Args = [
           'x509',
           '-req',

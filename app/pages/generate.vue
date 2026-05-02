@@ -64,10 +64,38 @@ const extKeyUsageOptions = [
   { key: 'timeStamping', label: '时间戳' }, { key: 'ocspSigning', label: 'OCSP签名' }
 ]
 
+function isSM2Algorithm(algo?: string) {
+  return (algo || '').toLowerCase() === 'sm2'
+}
+
+const compatibleRootCertificates = computed(() => {
+  const subjectUsesSM2 = isSM2Algorithm(formData.keyAlgorithm)
+  return rootCertificates.value.filter(root => isSM2Algorithm(root.keyAlgorithm) === subjectUsesSM2)
+})
+
 const rootCertOptions = computed(() => [
   { label: '自签名证书', value: 'self-signed' },
-  ...rootCertificates.value.map(r => ({ label: `${r.commonName}${r.isDefault ? ' (默认)' : ''}`, value: r.id }))
+  ...compatibleRootCertificates.value.map(r => ({ label: `${r.commonName}${r.isDefault ? ' (默认)' : ''}`, value: r.id }))
 ])
+
+const selectedRootCertificate = computed(() => rootCertificates.value.find(root => root.id === formData.rootCertId))
+const gmCompatibilityHint = computed(() => (
+  isSM2Algorithm(formData.keyAlgorithm)
+    ? '国密要求：SM2 证书只能由 SM2 根证书签发'
+    : '国密要求：SM2 根证书只能签发 SM2 证书'
+))
+
+watch(
+  () => formData.keyAlgorithm,
+  () => {
+    if (formData.rootCertId === 'self-signed') return
+    if (!compatibleRootCertificates.value.some(root => root.id === formData.rootCertId)) {
+      formData.rootCertId = compatibleRootCertificates.value.find(root => root.isDefault)?.id
+        || compatibleRootCertificates.value[0]?.id
+        || 'self-signed'
+    }
+  }
+)
 
 function calculateValidityDays() {
   const v = validitySettings.value
@@ -105,7 +133,7 @@ async function fetchRootCertificates() {
     const res = await $fetch<{ success: boolean; certificates: any[] }>('/api/root-certificates')
     if (res.success) {
       rootCertificates.value = res.certificates
-      const defaultRoot = res.certificates.find(r => r.isDefault)
+      const defaultRoot = compatibleRootCertificates.value.find(r => r.isDefault)
       if (defaultRoot) formData.rootCertId = defaultRoot.id
       else formData.rootCertId = 'self-signed'
     }
@@ -150,6 +178,10 @@ async function generateCertificate() {
   }
   if (!validitySettings.value || validitySettings.value < 1) {
     toast.add({ title: '有效期必须大于 0', color: 'error' })
+    return
+  }
+  if (formData.rootCertId !== 'self-signed' && selectedRootCertificate.value && isSM2Algorithm(selectedRootCertificate.value.keyAlgorithm) !== isSM2Algorithm(formData.keyAlgorithm)) {
+    toast.add({ title: '签发链不符合国密要求', description: gmCompatibilityHint.value, color: 'error' })
     return
   }
   try {
@@ -210,7 +242,7 @@ onMounted(fetchRootCertificates)
 
         <UFormField label="签发方式">
           <USelect v-model="formData.rootCertId" :items="rootCertOptions" />
-          <template #hint>选择用于签发证书的根证书，或创建自签名证书</template>
+          <template #hint>{{ gmCompatibilityHint }}</template>
         </UFormField>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
