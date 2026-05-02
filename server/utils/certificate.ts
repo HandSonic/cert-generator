@@ -154,6 +154,11 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
   }
 }
 
+function certificateInfoUsesSM2Key(certInfo: string): boolean {
+  return /^\s*Public Key Algorithm:\s*SM2\b/im.test(certInfo)
+    || /^\s*ASN1 OID:\s*SM2\b/im.test(certInfo);
+}
+
 /**
  * 生成根证书
  * @param options 根证书选项
@@ -456,7 +461,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
 
         // 获取根证书信息
         const { stdout: rootCertInfo } = await execWithArgs(sslTool, ['x509', '-in', rootCertPath, '-text', '-noout']);
-        const isSM2Root = rootCertInfo.includes('SM2');
+        const isSM2Root = certificateInfoUsesSM2Key(rootCertInfo);
 
         // 使用根证书签发证书
         const x509Args = [
@@ -475,8 +480,8 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
           x509Args.push('-extfile', extPath);
         }
 
-        // 对SM2算法添加SM3摘要支持
-        if (keyAlgorithm === 'sm2' || isSM2Root) {
+        // CA 签发时，摘要算法必须和 CA 私钥兼容。
+        if (isSM2Root) {
           x509Args.push('-sm3');
         }
 
@@ -584,7 +589,7 @@ export async function importRootCertificate(certData: Buffer, keyData: Buffer) {
       certInfo = fullInfo;
 
       isValidCA = certInfo.includes('CA:TRUE');
-      isSM2Cert = certInfo.includes('SM2') || certInfo.includes('sm2');
+      isSM2Cert = certificateInfoUsesSM2Key(certInfo);
     } catch (error) {
       throw new Error('无法解析证书，可能不是有效的OpenSSL证书');
     }
@@ -759,7 +764,7 @@ export async function convertCertificate(certId: string, format: string, isRootC
       '-noout'
     ]);
 
-    const isSM2Cert = certInfo.includes('SM2');
+    const isSM2Cert = certificateInfoUsesSM2Key(certInfo);
 
     let commandArgs: string[] = [];
     let pfxPassword: string | undefined;
