@@ -1,11 +1,32 @@
 <script setup lang="ts">
 const route = useRoute()
+const runtimeConfig = useRuntimeConfig()
 
 const initialized = ref<boolean | null>(null)
 const authEnabled = ref(false)
 const authenticated = ref(false)
 
 const allowWithoutInit = new Set(['/init', '/settings', '/login'])
+const appName = computed(() => String(runtimeConfig.public.appName || '证书生成管理系统'))
+const documentTitle = computed(() => {
+  const routeTitle = typeof route.meta.title === 'string' ? route.meta.title : ''
+  return routeTitle && routeTitle !== appName.value ? `${routeTitle} - ${appName.value}` : appName.value
+})
+
+useHead(() => ({
+  title: documentTitle.value,
+  meta: [
+    { name: 'application-name', content: appName.value },
+    { name: 'description', content: '用于创建、签发、管理和导出证书的本地证书管理工具。' },
+    { name: 'theme-color', content: '#0F766E' },
+    { property: 'og:site_name', content: appName.value },
+    { property: 'og:title', content: documentTitle.value }
+  ],
+  link: [
+    { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+    { rel: 'shortcut icon', href: '/favicon.ico' }
+  ]
+}))
 
 async function checkAuth() {
   try {

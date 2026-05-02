@@ -1,6 +1,8 @@
 <script setup lang="ts">
 const route = useRoute()
 const toast = useToast()
+const runtimeConfig = useRuntimeConfig()
+const appName = computed(() => String(runtimeConfig.public.appName || '证书生成管理系统'))
 
 // 检查设置是否开放
 const settingsEnabled = ref(false)
@@ -83,9 +85,9 @@ async function logout() {
     <header class="bg-white dark:bg-gray-900 shadow-sm border-b border-gray-200 dark:border-gray-800">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex justify-between items-center h-16">
-          <NuxtLink to="/" class="flex items-center gap-2">
-            <UIcon name="i-lucide-shield" class="w-8 h-8 text-primary" />
-            <h1 class="text-xl font-bold text-gray-900 dark:text-white">证书生成管理系统</h1>
+          <NuxtLink to="/" class="flex items-center gap-3">
+            <img src="/logo.svg" :alt="`${appName} Logo`" class="h-9 w-9 rounded-lg shadow-sm" />
+            <h1 class="text-xl font-bold text-gray-900 dark:text-white">{{ appName }}</h1>
           </NuxtLink>
           
           <nav class="hidden md:flex items-center gap-1">
