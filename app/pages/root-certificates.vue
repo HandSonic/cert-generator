@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fetchCertificateList } from '~/utils/certificate-api'
+
 definePageMeta({ title: '根证书管理' })
 
 const toast = useToast()
@@ -23,23 +25,19 @@ const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50, 100]
 const { getCertificateDownloadItems } = useCertificateDownloads()
 
-const { data: rootCertData, pending: listPending, refresh: refreshRootCertificates } = await useAsyncData(
+const requestFetch = useRequestFetch()
+const { data: rootCertData, pending: listPending, error: loadError, refresh: refreshRootCertificates } = await useAsyncData(
   'root-certificates-list',
-  async () => {
-    return await $fetch<{ success: boolean; certificates: RootCertificate[] }>('/api/root-certificates').catch(() => ({
-      success: false,
-      certificates: []
-    }))
-  },
+  () => fetchCertificateList<RootCertificate>(requestFetch, '/api/root-certificates'),
   {
-    default: () => ({ success: true, certificates: [] as RootCertificate[] })
+    default: () => [] as RootCertificate[]
   }
 )
 
 watchEffect(() => {
   const d = rootCertData.value
   if (!d) return
-  rootCertificates.value = d.success ? (d.certificates || []) : []
+  rootCertificates.value = d
 })
 
 const listLoading = computed(() => listPending.value)
@@ -332,6 +330,11 @@ async function deleteRootCertificate(id: string) {
       <div v-if="listLoading && !showCreateForm && !showImportForm && !showPasteForm" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-loader-circle" class="w-8 h-8 animate-spin text-primary" />
         <p class="mt-2 text-gray-500">加载中...</p>
+      </div>
+
+      <div v-else-if="loadError && !showCreateForm && !showImportForm && !showPasteForm" class="flex min-h-[280px] flex-col items-center justify-center text-center" role="alert">
+        <p class="text-red-500">{{ getApiErrorMessage(loadError, '获取根证书列表失败') }}</p>
+        <UButton class="mt-4" icon="i-lucide-refresh-cw" @click="refreshRootCertificates()">重试</UButton>
       </div>
 
       <div v-else-if="rootCertificates.length === 0 && !showCreateForm && !showImportForm && !showPasteForm" class="flex min-h-[280px] flex-col items-center justify-center text-center">

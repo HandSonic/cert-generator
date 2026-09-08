@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { fetchCertificateList } from '~/utils/certificate-api'
+
 definePageMeta({ title: '证书管理' })
 
 const toast = useToast()
@@ -21,23 +23,18 @@ const page = ref(1)
 const pageSize = ref(10)
 const { getCertificateDownloadItems } = useCertificateDownloads()
 
-const { data: manageData, pending, refresh } = await useAsyncData('manage-data', async () => {
-  const [certRes, rootRes] = await Promise.all([
-    $fetch<{ success: boolean; certificates: Certificate[] }>('/api/certificates').catch(() => ({
-      success: false,
-      certificates: []
-    })),
-    $fetch<{ success: boolean; certificates: any[] }>('/api/root-certificates').catch(() => ({
-      success: false,
-      certificates: []
-    }))
+const requestFetch = useRequestFetch()
+const { data: manageData, pending, error: loadError, refresh } = await useAsyncData('manage-data', async () => {
+  const [certificates, rootCertificates] = await Promise.all([
+    fetchCertificateList<Certificate>(requestFetch, '/api/certificates'),
+    fetchCertificateList<any>(requestFetch, '/api/root-certificates')
   ])
 
-  return { certRes, rootRes }
+  return { certificates, rootCertificates }
 }, {
   default: () => ({
-    certRes: { success: true, certificates: [] as Certificate[] },
-    rootRes: { success: true, certificates: [] as any[] }
+    certificates: [] as Certificate[],
+    rootCertificates: [] as any[]
   })
 })
 
@@ -45,8 +42,8 @@ watchEffect(() => {
   const d = manageData.value
   if (!d) return
 
-  certificates.value = d.certRes?.success ? (d.certRes.certificates || []) : []
-  rootCertificates.value = d.rootRes?.success ? (d.rootRes.certificates || []) : []
+  certificates.value = d.certificates
+  rootCertificates.value = d.rootCertificates
 })
 
 const loading = computed(() => pending.value)
@@ -411,6 +408,11 @@ async function confirmDelete() {
       <div v-if="loading" class="flex min-h-[280px] flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-loader-circle" class="w-8 h-8 animate-spin text-primary" />
         <p class="mt-2 text-gray-500">加载中...</p>
+      </div>
+
+      <div v-else-if="loadError" class="flex min-h-[280px] flex-col items-center justify-center text-center" role="alert">
+        <p class="text-red-500">{{ getApiErrorMessage(loadError, '获取证书列表失败') }}</p>
+        <UButton class="mt-4" icon="i-lucide-refresh-cw" @click="refresh()">重试</UButton>
       </div>
 
       <div v-else-if="filteredCertificates.length === 0" class="flex min-h-[280px] flex-col items-center justify-center text-center">

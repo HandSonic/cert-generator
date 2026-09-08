@@ -1,4 +1,5 @@
 import { fetchRemoteCertificateCollections, validateRemoteHost, validateRemotePort } from '../../utils/remote-cert-fetch';
+import { isIP } from 'node:net';
 
 interface RequestBody {
   target?: string;
@@ -66,7 +67,7 @@ export default defineEventHandler(async (event) => {
         })),
         host,
         port,
-        url: `https://${host}${port === 443 ? '' : `:${port}`}`
+        url: `https://${isIP(host) === 6 ? `[${host}]` : host}${port === 443 ? '' : `:${port}`}`
       }
     };
   } catch (error: any) {

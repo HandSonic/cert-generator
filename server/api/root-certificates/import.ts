@@ -76,22 +76,8 @@ export default defineEventHandler(async (event) => {
     // 导入根证书
     const rootCert = await importRootCertificate(certData, keyData);
     
-    // 计算过期日期（基于证书信息中的notAfter）
-    const now = new Date();
-    const notAfterDate = new Date(rootCert.notAfter);
-    
-    // 保存证书信息
-    const certInfo = {
-      id: rootCert.id,
-      commonName: rootCert.commonName,
-      organization: rootCert.organization,
-      createdAt: now.toISOString(),
-      expiryDate: notAfterDate.toISOString(),
-      isRootCA: true,
-      isImported: true,
-      keyAlgorithm: rootCert.keyAlgorithm
-    };
-    
+    const { keyPath, certPath, notBefore, notAfter, ...certInfo } = rootCert;
+
     // 保存证书信息到JSON文件
     fs.writeFileSync(
       path.join(ROOT_CERTS_DIR, `${rootCert.id}.json`),

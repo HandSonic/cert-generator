@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { normalizeCertificateSANs, serializeCertificateExtensions } from '~/utils/certificate-form'
+
 definePageMeta({ title: '生成证书' })
 
 const toast = useToast()
@@ -221,12 +223,11 @@ async function generateCertificate() {
     return
   }
   try {
-    const san = extensions.subjectAltName.filter(s => s.value.trim())
     const payload = {
       ...formData,
       rootCertId: formData.rootCertId === 'self-signed' ? '' : formData.rootCertId,
       validityPeriod: calculateValidityDays(),
-      extensions: { ...extensions, subjectAltName: san }
+      extensions: serializeCertificateExtensions(extensions)
     }
     
     const res = await $fetch<{ success: boolean; message?: string }>('/api/certificates', {
@@ -254,7 +255,7 @@ function applyFetchedCertificateInfo(cert: any) {
   formData.locality = cert.locality || ''
 
   const san = cert.extensions?.subjectAltName
-  if (Array.isArray(san) && san.length) extensions.subjectAltName = san
+  if (Array.isArray(san)) extensions.subjectAltName = normalizeCertificateSANs(san)
 }
 
 function selectFetchedCertificate(type: string) {
