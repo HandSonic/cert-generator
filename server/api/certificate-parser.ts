@@ -3,6 +3,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
+import { defineEventHandler, readMultipartFormData } from 'h3';
 import { getSSLToolPath } from '../utils/certificate';
 
 const execFileAsync = promisify(execFile);
@@ -229,7 +230,14 @@ async function parsePKCS7(filePath: string) {
   const sslTool = getSSLToolPath();
   
   // 获取PKCS#7文本信息
-  const { stdout: textOutput } = await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-print_certs', '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
+  let textOutput: string;
+  try {
+    const result = await execFileAsync(sslTool, ['pkcs7', '-inform', 'PEM', '-in', filePath, '-print_certs', '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
+    textOutput = result.stdout;
+  } catch {
+    const result = await execFileAsync(sslTool, ['pkcs7', '-inform', 'DER', '-in', filePath, '-print_certs', '-text', '-noout'], OPENSSL_PARSE_OPTIONS);
+    textOutput = result.stdout;
+  }
   
   // 提取证书链中的各个证书
   const certificates = [];
@@ -306,7 +314,6 @@ async function autoDetectAndParse(filePath: string) {
 
   try {
     // 尝试作为PKCS#7解析
-    await execFileAsync(sslTool, ['pkcs7', '-in', filePath, '-noout'], OPENSSL_PARSE_OPTIONS);
     return await parsePKCS7(filePath);
   } catch (error) {
     // 不是PKCS#7

@@ -4,6 +4,7 @@ import { promises as dns } from 'dns';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { isIP } from 'node:net';
 import { getSSLToolPath } from './certificate';
 
 const FETCH_TIMEOUT_MS = 10000;
@@ -53,8 +54,7 @@ interface FetchProfile {
 }
 
 function isIPv4(value: string) {
-  const parts = value.split('.');
-  return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+  return isIP(value) === 4;
 }
 
 function isIPv4InRange(parts: number[], first: number, second?: number, third?: number) {
@@ -91,37 +91,42 @@ function normalizeIPv6(value: string) {
 }
 
 function isBlockedIPv6(value: string) {
-  const ip = normalizeIPv6(value);
-  return ip === '::1'
-    || ip === '::'
-    || ip.startsWith('fc')
-    || ip.startsWith('fd')
-    || ip.startsWith('fe8')
-    || ip.startsWith('fe9')
-    || ip.startsWith('fea')
-    || ip.startsWith('feb')
-    || ip.startsWith('fec')
-    || ip.startsWith('fed')
-    || ip.startsWith('fee')
-    || ip.startsWith('fef')
-    || ip.startsWith('ff')
-    || ip.startsWith('100:')
-    || ip.startsWith('2001:db8:')
-    || ip.startsWith('2002:')
-    || ip.includes(':127.')
-    || ip.includes(':10.')
-    || ip.includes(':192.168.')
-    || /^::ffff:(.+)$/.test(ip) && isBlockedIPv4(ip.replace(/^::ffff:/, ''));
+  const address = normalizeIPv6(value);
+  if (isIP(address) !== 6) return false;
+  // URL canonicalization also converts embedded IPv4 to hexadecimal hextets.
+  // Compare numeric addresses, so expanded and IPv4-mapped spellings cannot
+  // bypass the private-address checks.
+  const ip = normalizeIPv6(new URL(`http://[${address}]/`).hostname);
+  const [left, right] = ip.split('::');
+  const head = left ? left.split(':') : [];
+  const tail = right ? right.split(':') : [];
+  const words = (right !== undefined
+    ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail]
+    : head).map(word => parseInt(word, 16));
+
+  if (words.slice(0, 5).every(word => word === 0) && words[5] === 0xffff) {
+    const ipv4 = [words[6]! >> 8, words[6]! & 255, words[7]! >> 8, words[7]! & 255].join('.');
+    return isBlockedIPv4(ipv4);
+  }
+
+  // Only globally routable unicast addresses are valid remote targets.
+  return (words[0]! & 0xe000) !== 0x2000
+    || (words[0] === 0x2001 && (words[1]! < 0x200 || words[1] === 0x0db8))
+    || words[0] === 0x2002
+    || (words[0] === 0x3fff && (words[1]! & 0xf000) === 0);
 }
 
 function assertAllowedAddress(address: string) {
+  if (!isIP(address) || address.includes('%')) {
+    throw new Error('目标 IP 地址格式无效');
+  }
   if (isBlockedIPv4(address) || isBlockedIPv6(address)) {
     throw new Error('目标地址属于本机、私网或保留地址，已拒绝访问');
   }
 }
 
 export function validateRemoteHost(host: unknown, requireDomain = false) {
-  const value = typeof host === 'string' ? host.trim().toLowerCase() : '';
+  const value = typeof host === 'string' ? normalizeIPv6(host.trim()) : '';
   if (!value) {
     throw new Error('主机地址不能为空');
   }
@@ -130,13 +135,13 @@ export function validateRemoteHost(host: unknown, requireDomain = false) {
     throw new Error('主机地址格式无效');
   }
 
-  const valid = requireDomain ? DOMAIN_REGEX.test(value) : HOST_REGEX.test(value) || isIPv4(value);
+  const valid = requireDomain ? DOMAIN_REGEX.test(value) : HOST_REGEX.test(value) || isIP(value) !== 0;
   if (!valid) {
     throw new Error('主机地址格式无效');
   }
 
-  if (isBlockedIPv4(value) || isBlockedIPv6(value)) {
-    throw new Error('目标地址属于本机、私网或保留地址，已拒绝访问');
+  if (isIP(value)) {
+    assertAllowedAddress(value);
   }
 
   return value;
@@ -151,7 +156,8 @@ export function validateRemotePort(port: unknown, defaultPort = 443) {
 }
 
 export async function resolvePublicRemoteTarget(host: string): Promise<VerifiedRemoteTarget> {
-  if (isIPv4(host)) {
+  host = validateRemoteHost(host);
+  if (isIP(host)) {
     assertAllowedAddress(host);
     return { connectHost: host };
   }
@@ -240,9 +246,13 @@ async function runOpenSSL(args: string[], input = '', timeout = PARSE_TIMEOUT_MS
   });
 }
 
+export function formatRemoteAddress(host: string, port: number) {
+  return `${isIP(host) === 6 ? `[${host}]` : host}:${port}`;
+}
+
 function buildSClientArgs(options: FetchRemoteCertificateOptions, target: VerifiedRemoteTarget, profile: FetchProfile) {
   const servername = options.servername || target.servername;
-  const args = ['s_client', '-connect', `${target.connectHost}:${options.port}`, '-showcerts', ...profile.args];
+  const args = ['s_client', '-connect', formatRemoteAddress(target.connectHost, options.port), '-showcerts', ...profile.args];
   if (servername) {
     args.push('-servername', servername);
   }

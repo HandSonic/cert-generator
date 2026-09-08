@@ -14,6 +14,9 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 const KEY_LENGTH = 64;
 
 type AuthSource = 'environment' | 'local' | 'none';
+type ActiveAuth =
+  | { source: 'environment'; username: string; password: string }
+  | { source: 'local'; auth: StoredAuthConfig };
 
 interface SessionPayload {
   username: string;
@@ -41,10 +44,7 @@ function getLocalAuth() {
   return getStoredConfig().auth;
 }
 
-function getActiveAuth():
-  | { source: 'environment'; username: string; password: string }
-  | { source: 'local'; auth: StoredAuthConfig }
-  | null {
+function getActiveAuth(): ActiveAuth | null {
   if (hasCompleteEnvCredentials()) {
     return {
       source: 'environment',
@@ -94,28 +94,37 @@ function getSessionSecret() {
   return sessionSecret;
 }
 
-function signPayload(payload: string) {
-  return createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+function signPayload(payload: string, activeAuth: ActiveAuth) {
+  // Derive the signing key from the active credentials as well as the installation secret.
+  // A fresh local salt revokes sessions even when an account is recreated with the same password.
+  const credentials = activeAuth.source === 'environment'
+    ? ['environment', activeAuth.username, activeAuth.password]
+    : ['local', activeAuth.auth.username, activeAuth.auth.passwordHash, activeAuth.auth.passwordSalt];
+  const signingKey = createHmac('sha256', getSessionSecret())
+    .update(JSON.stringify(credentials)).digest();
+  return createHmac('sha256', signingKey).update(payload).digest('base64url');
 }
 
-function createToken(session: SessionPayload) {
+function createToken(session: SessionPayload, activeAuth: ActiveAuth) {
   const payload = Buffer.from(JSON.stringify(session)).toString('base64url');
-  return `${payload}.${signPayload(payload)}`;
+  return `${payload}.${signPayload(payload, activeAuth)}`;
 }
 
-function parseToken(token?: string): SessionPayload | null {
+function parseToken(token: string | undefined, activeAuth: ActiveAuth): SessionPayload | null {
   if (!token) {
     return null;
   }
 
-  const [payload, signature] = token.split('.');
-  if (!payload || !signature || !safeCompare(signature, signPayload(payload))) {
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra !== undefined || !safeCompare(signature, signPayload(payload, activeAuth))) {
     return null;
   }
 
   try {
     const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SessionPayload;
-    if (!session.username || !session.source || !session.exp || session.exp < Math.floor(Date.now() / 1000)) {
+    if (typeof session.username !== 'string' || !session.username
+      || !['environment', 'local'].includes(session.source)
+      || !Number.isSafeInteger(session.exp) || session.exp <= Math.floor(Date.now() / 1000)) {
       return null;
     }
 
@@ -150,6 +159,9 @@ export function isAuthEnabled() {
 }
 
 export function verifyCredentials(username: string, password: string) {
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return false;
+  }
   const activeAuth = getActiveAuth();
   if (!activeAuth) {
     return false;
@@ -177,7 +189,7 @@ export function createLoginSession(event: H3Event, username: string) {
     username,
     source: activeAuth.source,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS
-  });
+  }, activeAuth);
 
   setCookie(event, COOKIE_NAME, token, {
     httpOnly: true,
@@ -200,7 +212,7 @@ export function getValidSession(event: H3Event) {
     return null;
   }
 
-  const session = parseToken(getCookie(event, COOKIE_NAME));
+  const session = parseToken(getCookie(event, COOKIE_NAME), activeAuth);
   if (!session) {
     return null;
   }
@@ -214,12 +226,12 @@ export function getValidSession(event: H3Event) {
 }
 
 export function createLocalUser(username: string, password: string) {
-  const trimmedUsername = username.trim();
+  const trimmedUsername = typeof username === 'string' ? username.trim() : '';
   if (!trimmedUsername) {
     throw new Error('用户名不能为空');
   }
 
-  if (!password || password.length < 6) {
+  if (typeof password !== 'string' || password.length < 6) {
     throw new Error('密码长度至少需要 6 位');
   }
 

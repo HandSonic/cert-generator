@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { randomUUID, randomBytes } from 'crypto';
+import { randomUUID, randomBytes, X509Certificate } from 'crypto';
+import { isIP } from 'net';
 import { getPublicConfig, getResolvedOpenSSLPath, updateOpenSSLConfig } from './app-config';
 import { sanitizeCertificateMetadata } from './cert-metadata';
 
@@ -53,7 +54,7 @@ export function getSSLToolPath(): string {
 
 type CertificateKeyAlgorithm = 'rsa2048' | 'rsa4096' | 'ec256' | 'ec384' | 'ec521' | 'ed25519' | 'sm2';
 
-interface CertificateExtensions {
+export interface CertificateExtensions {
   subjectAltName?: Array<{ type: string, value: string }>;
   keyUsage?: string[];
   extendedKeyUsage?: string[];
@@ -66,7 +67,7 @@ interface CertificateExtensions {
 }
 
 // 证书创建配置
-interface CertificateOptions {
+export interface CertificateOptions {
   id: string;
   commonName: string;
   organization: string;
@@ -103,11 +104,13 @@ function toCleanString(value: unknown, field: string, maxLength = 256): string {
 }
 
 function escapeOpenSSLConfigValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  // CONF expands $variables even inside quotes. Escape it before passing any
+  // user-controlled subject/SAN to OpenSSL; quotes also protect # and whitespace.
+  return `"${value.replace(/\\/g, '\\\\').replace(/\$/g, '\\$').replace(/"/g, '\\"')}"`;
 }
 
 function escapeOpenSSLSubjectValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/\//g, '\\/');
+  return value.replace(/\\/g, '\\\\').replace(/\//g, '\\/').replace(/\+/g, '\\+');
 }
 
 function appendSubjectLine(config: string, key: string, value: string) {
@@ -136,6 +139,9 @@ function normalizeKeyAlgorithm(value: unknown): CertificateKeyAlgorithm {
 }
 
 function normalizeValidityPeriod(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') {
+    throw new Error('有效期必须是 1 到 36500 天之间的整数');
+  }
   const days = Number(value);
   if (!Number.isInteger(days) || days < 1 || days > 36500) {
     throw new Error('有效期必须是 1 到 36500 天之间的整数');
@@ -179,7 +185,7 @@ function normalizeSanValue(type: string, value: unknown): string {
     throw new Error(`DNS 类型 SAN 格式无效: ${text}`);
   }
 
-  if (type === 'IP' && !/^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$/.test(text)) {
+  if (type === 'IP' && !isIP(text)) {
     throw new Error(`IP 类型 SAN 格式无效: ${text}`);
   }
 
@@ -202,16 +208,24 @@ function normalizeSanValue(type: string, value: unknown): string {
 }
 
 function normalizeExtensions(raw: any, isRoot: boolean): CertificateExtensions | undefined {
-  if (!raw || typeof raw !== 'object') {
-    return isRoot
-      ? {
-          basicConstraints: { ca: true },
-          keyUsage: ['keyCertSign', 'cRLSign']
-        }
-      : undefined;
+  if (raw === undefined || raw === null) {
+    raw = {};
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('证书扩展必须是对象');
+  }
+  for (const field of ['subjectAltName', 'keyUsage', 'extendedKeyUsage']) {
+    if (raw[field] !== undefined && !Array.isArray(raw[field])) {
+      throw new Error(`${field} 必须是数组`);
+    }
+  }
+  for (const field of ['keyUsage', 'extendedKeyUsage']) {
+    if (raw[field]?.some((usage: unknown) => typeof usage !== 'string' || !usage.trim())) {
+      throw new Error(`${field} 的每一项必须是非空字符串`);
+    }
   }
 
-  const extensions: CertificateExtensions = {};
+  const extensions: CertificateExtensions = { basicConstraints: { ca: isRoot } };
 
   if (Array.isArray(raw.subjectAltName)) {
     extensions.subjectAltName = raw.subjectAltName
@@ -275,8 +289,10 @@ function normalizeExtensions(raw: any, isRoot: boolean): CertificateExtensions |
       ca: true,
       pathLength: extensions.basicConstraints?.pathLength
     };
-    const rootUsages = new Set([...(extensions.keyUsage || []), 'keyCertSign', 'cRLSign']);
-    extensions.keyUsage = Array.from(rootUsages);
+    extensions.keyUsage ??= ['keyCertSign', 'cRLSign'];
+    if (!extensions.keyUsage.includes('keyCertSign')) {
+      throw new Error('CA 证书的密钥用途必须包含 keyCertSign');
+    }
   }
 
   return Object.keys(extensions).length ? extensions : undefined;
@@ -315,8 +331,6 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
     if (!command) {
       throw new Error("Command cannot be empty");
     }
-    console.log(`执行命令: ${command} ${args.join(' ')}`);
-
     // 检查命令路径是否存在
     if (command.includes('/') || command.includes('\\')) {
       if (!fs.existsSync(command)) {
@@ -325,9 +339,20 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
     }
 
     // 执行命令
+    let env: NodeJS.ProcessEnv = {};
     try {
       // 准备环境变量，将命令所在目录添加到PATH中，以便找到依赖的DLL
-      const env = { ...process.env };
+      // Preserve platform/runtime paths and explicitly configured OpenSSL
+      // providers, but never expose application credentials to CONF expansion.
+      const allowedEnvironment = new Set([
+        'PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'HOME',
+        'USERPROFILE', 'APPDATA', 'PROGRAMDATA', 'LD_LIBRARY_PATH',
+        'DYLD_LIBRARY_PATH', 'OPENSSL_CONF', 'OPENSSL_CONF_INCLUDE',
+        'OPENSSL_MODULES', 'OPENSSL_ENGINES', 'LANG', 'LC_ALL'
+      ]);
+      for (const [name, value] of Object.entries(process.env)) {
+        if (allowedEnvironment.has(name.toUpperCase())) env[name] = value;
+      }
       if (command.includes('/') || command.includes('\\')) {
         const commandDir = path.dirname(command);
         const pathSep = process.platform === 'win32' ? ';' : ':';
@@ -344,7 +369,7 @@ async function execWithArgs(command: string, args: string[], cwd?: string): Prom
           const npmOpenSSLPath = path.join(process.cwd(), 'node_modules', '.bin', 'openssl');
           if (fs.existsSync(npmOpenSSLPath)) {
             console.log(`使用 npm 安装的 OpenSSL 重试命令: ${npmOpenSSLPath}`);
-            const result = await execFileAsync(npmOpenSSLPath, args, { cwd, timeout: OPENSSL_TIMEOUT_MS, maxBuffer: OPENSSL_MAX_BUFFER });
+            const result = await execFileAsync(npmOpenSSLPath, args, { cwd, env, timeout: OPENSSL_TIMEOUT_MS, maxBuffer: OPENSSL_MAX_BUFFER });
             return result;
           }
         }
@@ -376,6 +401,32 @@ function assertGmChainCompatibility(subjectKeyAlgorithm: string | undefined, iss
   if (!subjectUsesSM2 && issuerUsesSM2Key) {
     throw new Error('SM2 国密根证书只能签发 SM2 证书，不能签发 RSA/ECC/Ed25519 证书');
   }
+}
+
+function buildExtensionSection(extensions: CertificateExtensions, section: string, isRoot = false): string {
+  const constraints = extensions.basicConstraints || { ca: isRoot };
+  let config = `[${section}]\n`;
+  if (isRoot) {
+    config += 'subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid:always,issuer\n';
+  }
+  config += `basicConstraints = critical,CA:${constraints.ca ? 'TRUE' : 'FALSE'}`;
+  if (constraints.ca && constraints.pathLength !== undefined) config += `,pathlen:${constraints.pathLength}`;
+  config += '\n';
+  if (extensions.keyUsage?.length) config += `keyUsage = critical,${extensions.keyUsage.join(',')}\n`;
+  if (extensions.extendedKeyUsage?.length) config += `extendedKeyUsage = ${extensions.extendedKeyUsage.join(',')}\n`;
+  if (extensions.ocspMustStaple) config += '1.3.6.1.5.5.7.1.24 = DER:30:03:02:01:05\n';
+  if (extensions.subjectAltName?.length) {
+    config += 'subjectAltName = @alt_names\n[alt_names]\n';
+    extensions.subjectAltName.forEach((san, index) => {
+      config += `${san.type}.${index + 1} = ${escapeOpenSSLConfigValue(san.value)}\n`;
+    });
+  }
+  return config;
+}
+
+function normalizeCertificateChain(data: Buffer): string {
+  const pemBlocks = data.toString('utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  return (pemBlocks || [data]).map(block => new X509Certificate(block).toString()).join('\n');
 }
 
 /**
@@ -438,7 +489,7 @@ export async function createRootCertificate(options: CertificateOptions): Promis
     config += 'distinguished_name = req_distinguished_name\n';
     config += 'req_extensions = v3_req\n';
     config += 'x509_extensions = v3_ca\n';
-    config += 'prompt = no\n';
+    config += 'prompt = no\nutf8 = yes\n';
     config += '[req_distinguished_name]\n';
     config = appendSubjectLine(config, 'CN', commonName);
     config = appendSubjectLine(config, 'O', organization);
@@ -448,49 +499,7 @@ export async function createRootCertificate(options: CertificateOptions): Promis
     config = appendSubjectLine(config, 'L', locality);
     config += '[v3_req]\n';
     config += 'basicConstraints = CA:TRUE\n';
-    config += '[v3_ca]\n';
-    config += 'subjectKeyIdentifier = hash\n';
-    config += 'authorityKeyIdentifier = keyid:always,issuer\n';
-    config += 'basicConstraints = critical,CA:TRUE\n';
-    config += 'keyUsage = critical,keyCertSign,cRLSign\n';
-
-    // 处理X509v3扩展
-    if (extensions) {
-      // 如果有基本约束，根证书总是CA:TRUE
-      if (extensions.basicConstraints) {
-        let pathLen = '';
-
-        if (typeof extensions.basicConstraints.pathLength !== 'undefined') {
-          pathLen = `,pathlen:${extensions.basicConstraints.pathLength}`;
-        }
-
-        config = config.replace('basicConstraints = critical,CA:TRUE\n', `basicConstraints = critical,CA:TRUE${pathLen}\n`);
-      }
-
-      // 如果有主题备用名称
-      if (extensions.subjectAltName && extensions.subjectAltName.length > 0) {
-        config += 'subjectAltName = @alt_names\n';
-        config += '[alt_names]\n';
-
-        extensions.subjectAltName.forEach((san, index) => {
-          config += `${san.type}.${index + 1} = ${escapeOpenSSLConfigValue(san.value)}\n`;
-        });
-      }
-
-      // 如果有密钥用途，根证书总是包含keyCertSign,cRLSign
-      if (extensions.keyUsage && extensions.keyUsage.length > 0) {
-        const additionalUsages = extensions.keyUsage.filter(usage => usage !== 'keyCertSign' && usage !== 'cRLSign');
-
-        if (additionalUsages.length > 0) {
-          config = config.replace('keyUsage = critical,keyCertSign,cRLSign\n', `keyUsage = critical,keyCertSign,cRLSign,${additionalUsages.join(',')}\n`);
-        }
-      }
-
-      // 如果有扩展密钥用途
-      if (extensions.extendedKeyUsage && extensions.extendedKeyUsage.length > 0) {
-        config += `extendedKeyUsage = ${extensions.extendedKeyUsage.join(',')}\n`;
-      }
-    }
+    config += buildExtensionSection(extensions!, 'v3_ca', true);
 
     // 写入配置文件
     fs.writeFileSync(configPath, config);
@@ -628,6 +637,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
       '-key', keyPath,
       '-out', csrPath,
       '-subj', subjectString,
+      '-utf8',
       '-config', configPath,
       '-nodes'
     ];
@@ -636,57 +646,9 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
 
     await execWithArgs(sslTool, reqArgs);
 
-    // 3. 处理X509v3扩展
+    // Keep extension directives in their own section; SAN entries follow last.
     if (extensions) {
-        // 创建扩展配置文件
-        let extConfig = '';
-
-        extConfig += '[req]\n';
-        extConfig += 'distinguished_name = req_distinguished_name\n';
-        extConfig += 'req_extensions = v3_req\n';
-        extConfig += '[req_distinguished_name]\n';
-        extConfig += '[v3_req]\n';
-
-        if (extensions.basicConstraints) {
-          const ca = extensions.basicConstraints.ca ? 'TRUE' : 'FALSE';
-          let pathLen = '';
-
-          if (extensions.basicConstraints.ca && typeof extensions.basicConstraints.pathLength !== 'undefined') {
-            pathLen = `,pathlen:${extensions.basicConstraints.pathLength}`;
-          }
-
-          extConfig += `basicConstraints = critical,CA:${ca}${pathLen}\n`;
-        } else {
-          extConfig += 'basicConstraints = CA:FALSE\n';
-        }
-
-        // 如果有主题备用名称
-        if (extensions.subjectAltName && extensions.subjectAltName.length > 0) {
-          extConfig += `subjectAltName = @alt_names\n`;
-          extConfig += '[alt_names]\n';
-
-          extensions.subjectAltName.forEach((san, index) => {
-            extConfig += `${san.type}.${index + 1} = ${escapeOpenSSLConfigValue(san.value)}\n`;
-          });
-        }
-
-        // 如果有密钥用途
-        if (extensions.keyUsage && extensions.keyUsage.length > 0) {
-          extConfig += `keyUsage = critical,${extensions.keyUsage.join(',')}\n`;
-        }
-
-        // 如果有扩展密钥用途
-        if (extensions.extendedKeyUsage && extensions.extendedKeyUsage.length > 0) {
-          extConfig += `extendedKeyUsage = ${extensions.extendedKeyUsage.join(',')}\n`;
-        }
-
-        // 如果需要OCSP Must-Staple
-        if (extensions.ocspMustStaple) {
-          extConfig += '1.3.6.1.5.5.7.1.24 = DER:30:03:02:01:05\n'; // OCSP Must-Staple OID
-        }
-
-        // 写入扩展配置文件
-        fs.writeFileSync(extPath, extConfig);
+      fs.writeFileSync(extPath, buildExtensionSection(extensions, 'v3_req'));
     }
 
     // 4. 根据是否有根证书决定如何签发证书
@@ -705,7 +667,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
 
         // 如果有扩展配置
         if (extensions) {
-          x509Args.push('-extfile', extPath);
+          x509Args.push('-extfile', extPath, '-extensions', 'v3_req');
         }
 
         // CA 签发时，摘要算法必须和 CA 私钥兼容。
@@ -727,7 +689,7 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
 
         // 如果有扩展配置
         if (extensions) {
-          x509Args.push('-extfile', extPath);
+          x509Args.push('-extfile', extPath, '-extensions', 'v3_req');
         }
 
         // 对SM2算法添加SM3摘要支持
@@ -749,7 +711,9 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
     if (rootCertId) {
       const rootCertPath = path.join(ROOT_CERTS_DIR, `${rootCertId}.crt`).replace(/\\/g, '/');
       if (fs.existsSync(rootCertPath)) {
-        const rootCertContent = fs.readFileSync(rootCertPath, 'utf8');
+        // Older imports may still be DER. Normalize at the read boundary too,
+        // preserving additional PEM certificates supplied with an issuer chain.
+        const rootCertContent = normalizeCertificateChain(fs.readFileSync(rootCertPath));
         // 确保证书之间有双换行分隔，避免PEM格式错误
         cert = cert.replace(/\n*$/, '\n\n') + rootCertContent;
         // 将完整的证书链写回文件
@@ -785,6 +749,120 @@ export async function createCertificate(options: CertificateOptions): Promise<{ 
   }
 }
 
+function extensionValue(text: string, name: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const index = lines.findIndex(line => line.trim().replace(/:\s*(critical)?\s*$/, '') === name);
+  if (index < 0) return undefined;
+  const indent = lines[index]!.search(/\S/);
+  const values: string[] = [];
+  for (const line of lines.slice(index + 1)) {
+    if (line.trim() && line.search(/\S/) <= indent) break;
+    if (line.trim()) values.push(line.trim());
+  }
+  return values.join(' ');
+}
+
+function parseSubjectAltNames(subjectAltName: string): Array<{ type: string; value: string }> {
+  // Node JSON-quotes SAN values containing ambiguous characters. Split only
+  // outside those quotes, then decode the value rather than OpenSSL's display.
+  const entries: string[] = [];
+  let start = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index = 0; index < subjectAltName.length; index++) {
+    const character = subjectAltName[index];
+    if (escaped) escaped = false;
+    else if (quoted && character === '\\') escaped = true;
+    else if (character === '"') quoted = !quoted;
+    else if (character === ',' && !quoted) {
+      entries.push(subjectAltName.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  if (quoted || escaped) throw new Error('无法解析证书主题备用名称');
+  entries.push(subjectAltName.slice(start).trim());
+  return entries.map(entry => {
+    const separator = entry.indexOf(':');
+    if (separator < 1) throw new Error('无法解析证书主题备用名称');
+    const type = entry.slice(0, separator).trim();
+    const encodedValue = entry.slice(separator + 1).trim();
+    const value = encodedValue.startsWith('"') ? JSON.parse(encodedValue) : encodedValue;
+    return { type: type === 'IP Address' ? 'IP' : type, value };
+  });
+}
+
+function extensionsFromCertificate(text: string, subjectAltName?: string): CertificateExtensions {
+  const extensions: CertificateExtensions = {};
+  const constraints = extensionValue(text, 'X509v3 Basic Constraints');
+  if (constraints !== undefined) {
+    const pathLength = constraints.match(/(?:^|,\s*)pathlen:(\d+)\b/);
+    extensions.basicConstraints = {
+      ca: /(?:^|,\s*)CA:TRUE(?:,|$)/.test(constraints),
+      ...(pathLength ? { pathLength: Number(pathLength[1]) } : {})
+    };
+  }
+  const usageNames: Record<string, string> = {
+    'Digital Signature': 'digitalSignature', 'Non Repudiation': 'nonRepudiation',
+    'Content Commitment': 'nonRepudiation', 'Key Encipherment': 'keyEncipherment',
+    'Data Encipherment': 'dataEncipherment', 'Key Agreement': 'keyAgreement',
+    'Certificate Sign': 'keyCertSign', 'CRL Sign': 'cRLSign',
+    'Encipher Only': 'encipherOnly', 'Decipher Only': 'decipherOnly'
+  };
+  const ekuNames: Record<string, string> = {
+    'TLS Web Server Authentication': 'serverAuth', 'TLS Web Client Authentication': 'clientAuth',
+    'Code Signing': 'codeSigning', 'E-mail Protection': 'emailProtection',
+    'Time Stamping': 'timeStamping', 'OCSP Signing': 'OCSPSigning'
+  };
+  const usages = extensionValue(text, 'X509v3 Key Usage');
+  if (usages !== undefined) extensions.keyUsage = usages.split(',').map(value => usageNames[value.trim()] || value.trim());
+  const eku = extensionValue(text, 'X509v3 Extended Key Usage');
+  if (eku !== undefined) extensions.extendedKeyUsage = eku.split(',').map(value => ekuNames[value.trim()] || value.trim());
+  if (subjectAltName !== undefined) extensions.subjectAltName = parseSubjectAltNames(subjectAltName);
+  if (extensionValue(text, 'TLS Feature')?.split(',').some(value => value.trim() === 'status_request')) {
+    extensions.ocspMustStaple = true;
+  }
+  return extensions;
+}
+
+function keyAlgorithmFromCertificate(text: string): string {
+  if (certificateInfoUsesSM2Key(text)) return 'sm2';
+  const algorithm = text.match(/^\s*Public Key Algorithm:\s*(\S+)/m)?.[1] || 'unknown';
+  if (/^(?:rsaEncryption|rsassaPss)$/i.test(algorithm)) {
+    const bits = text.match(/^\s*Public-Key:\s*\((\d+) bit\)/m)?.[1];
+    return bits ? `rsa${bits}` : algorithm;
+  }
+  if (/^ED25519$/i.test(algorithm)) return 'ed25519';
+  if (algorithm === 'id-ecPublicKey') {
+    const curve = text.match(/^\s*ASN1 OID:\s*(\S+)/m)?.[1] || '';
+    return ({ prime256v1: 'ec256', secp384r1: 'ec384', secp521r1: 'ec521' } as Record<string, string>)[curve] || `ec:${curve}`;
+  }
+  return algorithm;
+}
+
+async function inspectCertificateFile(certPath: string) {
+  const { stdout: text } = await execWithArgs(getSSLToolPath(), ['x509', '-in', certPath, '-text', '-noout']);
+  const certificate = new X509Certificate(fs.readFileSync(certPath));
+  const subject = certificate.toLegacyObject().subject;
+  const subjectValue = (key: string) => {
+    const value = subject[key];
+    return Array.isArray(value) ? value.join(', ') : value || '';
+  };
+  const notBefore = new Date(certificate.validFrom);
+  const notAfter = new Date(certificate.validTo);
+  return {
+    commonName: subjectValue('CN'), organization: subjectValue('O'), organizationalUnit: subjectValue('OU'),
+    country: subjectValue('C'), state: subjectValue('ST'), locality: subjectValue('L'),
+    createdAt: notBefore.toISOString(), expiryDate: notAfter.toISOString(),
+    validityPeriod: Math.ceil((notAfter.getTime() - notBefore.getTime()) / 86400000),
+    keyAlgorithm: keyAlgorithmFromCertificate(text), extensions: extensionsFromCertificate(text, certificate.subjectAltName)
+  };
+}
+
+/** Read authoritative metadata from the issued certificate, including legacy files. */
+export async function readCertificateMetadata(certId: string, isRootCert = false) {
+  return inspectCertificateFile(path.join(isRootCert ? ROOT_CERTS_DIR : CERTS_DIR, `${certId}.crt`));
+}
+
 /**
  * 验证并导入根证书
  * @param certData 证书文件数据
@@ -808,69 +886,31 @@ export async function importRootCertificate(certData: Buffer, keyData: Buffer) {
 
     const sslTool = getSSLToolPath();
 
-    // 验证是否为有效的根证书
-    let isValidCA = false;
-    let certInfo = '';
-    let isSM2Cert = false;
-
-    // 使用 OpenSSL 验证证书
-    try {
-      const { stdout: fullInfo } = await execWithArgs(sslTool, ['x509', '-in', certPath, '-text', '-noout']);
-      certInfo = fullInfo;
-
-      isValidCA = certInfo.includes('CA:TRUE');
-      isSM2Cert = certificateInfoUsesSM2Key(certInfo);
-    } catch (error) {
-      throw new Error('无法解析证书，可能不是有效的OpenSSL证书');
+    const metadata = await inspectCertificateFile(certPath);
+    if (!metadata.extensions.basicConstraints?.ca) {
+      throw new Error('上传的证书不是有效的 CA 证书：Basic Constraints 必须包含 CA:TRUE');
+    }
+    if (metadata.extensions.keyUsage && !metadata.extensions.keyUsage.includes('keyCertSign')) {
+      throw new Error('上传的 CA 证书不允许签发证书：Key Usage 缺少 keyCertSign');
     }
 
-    if (!isValidCA) {
-      // 删除已保存的文件
-      fs.unlinkSync(certPath);
-      fs.unlinkSync(keyPath);
-      throw new Error('上传的证书不是有效的根证书');
+    const { stdout: certPublicKey } = await execWithArgs(sslTool, ['x509', '-in', certPath, '-pubkey', '-noout']);
+    const { stdout: keyPublicKey } = await execWithArgs(sslTool, ['pkey', '-in', keyPath, '-pubout']);
+    if (certPublicKey.trim() !== keyPublicKey.trim()) {
+      throw new Error('证书与私钥不匹配');
     }
 
-    try {
-      const { stdout: certPublicKey } = await execWithArgs(sslTool, ['x509', '-in', certPath, '-pubkey', '-noout']);
-      const { stdout: keyPublicKey } = await execWithArgs(sslTool, ['pkey', '-in', keyPath, '-pubout']);
-      if (certPublicKey.trim() !== keyPublicKey.trim()) {
-        throw new Error('证书与私钥不匹配');
-      }
-    } catch (error: any) {
-      throw new Error(error.message || '无法验证证书与私钥是否匹配');
-    }
-
-    // 尝试提取证书信息
-    let commonName = '';
-    let organization = '';
-    let notBefore = '';
-    let notAfter = '';
-
-    // 从证书信息中提取数据
-    const cnMatch = certInfo.match(/CN\s*=\s*([^,\n]*)/);
-    if (cnMatch) commonName = cnMatch[1]!.trim();
-
-    const oMatch = certInfo.match(/O\s*=\s*([^,\n]*)/);
-    if (oMatch) organization = oMatch[1]!.trim();
-
-    const notBeforeMatch = certInfo.match(/Not Before:\s*([^\n]*)/);
-    if (notBeforeMatch) notBefore = notBeforeMatch[1]!.trim();
-
-    const notAfterMatch = certInfo.match(/Not After\s*:\s*([^\n]*)/);
-    if (notAfterMatch) notAfter = notAfterMatch[1]!.trim();
+    // Normalize both DER and PEM input before later text-based chain/export use.
+    // Retain additional PEM certificates when an intermediate CA chain is supplied.
+    const normalizedCertificates = normalizeCertificateChain(certData);
+    const { stdout: normalizedKey } = await execWithArgs(sslTool, ['pkey', '-in', keyPath, '-outform', 'PEM']);
+    fs.writeFileSync(certPath, normalizedCertificates);
+    fs.writeFileSync(keyPath, normalizedKey, { mode: 0o600 });
 
     return {
-      id,
-      keyPath,
-      certPath,
-      commonName,
-      organization,
-      notBefore,
-      notAfter,
-      isRootCA: true,
-      isImported: true,
-      keyAlgorithm: isSM2Cert ? 'sm2' : 'unknown'
+      id, keyPath, certPath, ...metadata,
+      notBefore: metadata.createdAt, notAfter: metadata.expiryDate,
+      isRootCA: true, isImported: true
     };
   } catch (error: any) {
     [certPath, keyPath].forEach(file => {
@@ -960,25 +1000,11 @@ export async function ensureDefaultRootCertificate(keyAlgorithm: string = 'rsa20
   };
 
   // 创建根证书
-  const { key, cert } = await createRootCertificate(certOptions);
-
-  // 创建证书信息
-  const now = new Date();
-  const expiryDate = new Date();
-  expiryDate.setDate(now.getDate() + certOptions.validityPeriod);
+  await createRootCertificate(certOptions);
 
   const certInfo = {
     id,
-    commonName: certOptions.commonName,
-    organization: certOptions.organization,
-    organizationalUnit: certOptions.organizationalUnit,
-    country: certOptions.country,
-    state: certOptions.state,
-    locality: certOptions.locality,
-    createdAt: now.toISOString(),
-    expiryDate: expiryDate.toISOString(),
-    validityPeriod: certOptions.validityPeriod,
-    keyAlgorithm: certOptions.keyAlgorithm,
+    ...await readCertificateMetadata(id, true),
     isRootCA: true,
     isDefault: true
   };

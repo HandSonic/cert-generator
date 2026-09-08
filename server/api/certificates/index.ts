@@ -1,9 +1,7 @@
+import createCertificateHandler from './index.post';
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
-import { createCertificate } from '../../utils/certificate';
 import { sanitizeCertificateMetadata } from '../../utils/cert-metadata';
-import { validateAndGetId } from '../utils/validate';
 
 // 存储证书的目录
 const CERTS_DIR = path.join(process.cwd(), 'data', 'certificates');
@@ -50,85 +48,8 @@ export default defineEventHandler(async (event) => {
   }
   
   // 处理 POST 请求 - 生成新证书
-  if (event.method === 'POST') {
-    try {
-      const body = await readBody(event);
+  if (event.method === 'POST') return createCertificateHandler(event);
 
-      if (!body?.commonName) {
-        return {
-          success: false,
-          message: '通用名称(Common Name)不能为空'
-        };
-      }
-      
-      // 生成证书ID
-      const id = randomUUID();
-
-      const validityPeriod = parseInt(body.validityPeriod) || 365;
-      const keyAlgorithm = body.keyAlgorithm || 'rsa2048';
-      let rootCertId: string | undefined;
-      if (body.rootCertId) {
-        const [validRootCertId, idError] = validateAndGetId(body.rootCertId);
-        if (idError) return idError;
-        rootCertId = validRootCertId;
-      }
-
-      // 生成证书（使用根证书签发或自签名）
-      await createCertificate({
-        id,
-        commonName: body.commonName,
-        organization: body.organization || '',
-        organizationalUnit: body.organizationalUnit || '',
-        country: body.country || '',
-        state: body.state || '',
-        locality: body.locality || '',
-        validityPeriod,
-        rootCertId,
-        keyAlgorithm,
-        extensions: body.extensions
-      });
-      
-      // 计算过期日期
-      const now = new Date();
-      const expiryDate = new Date();
-      expiryDate.setDate(now.getDate() + validityPeriod);
-      
-      // 存储证书信息
-      const certInfo = {
-        id,
-        commonName: body.commonName,
-        organization: body.organization || '',
-        organizationalUnit: body.organizationalUnit || '',
-        country: body.country || '',
-        state: body.state || '',
-        locality: body.locality || '',
-        createdAt: now.toISOString(),
-        expiryDate: expiryDate.toISOString(),
-        validityPeriod,
-        isRootCA: false,
-        signedByRootId: rootCertId || null,
-        keyAlgorithm
-      };
-      
-      // 保存证书信息到JSON文件
-      fs.writeFileSync(
-        path.join(CERTS_DIR, `${id}.json`),
-        JSON.stringify(certInfo, null, 2)
-      );
-      
-      return { 
-        success: true, 
-        certificate: certInfo 
-      };
-    } catch (error: any) {
-      console.error('生成证书失败:', error);
-      return { 
-        success: false, 
-        message: '生成证书失败: ' + error.message 
-      };
-    }
-  }
-  
   // 其他请求方法不支持
   return { 
     success: false, 

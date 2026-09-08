@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { createRootCertificate } from '../../utils/certificate';
+import { createRootCertificate, normalizeCertificateOptions, readCertificateMetadata } from '../../utils/certificate';
 import { sanitizeCertificateMetadata, serializeSanitizedCertificateMetadata } from '../../utils/cert-metadata';
 import { validateAndGetId } from '../utils/validate';
 
@@ -12,9 +12,6 @@ export default defineEventHandler(async (event) => {
     
     const [validRootCertId, idError] = validateAndGetId(rootCertId);
     if (idError) return idError;
-    
-    // 确保有效期是数字
-    const days = parseInt(validityPeriod) || 3650; // 默认10年
     
     // 根证书JSON文件路径
     const jsonFilePath = path.join(process.cwd(), 'data', 'root-certificates', `${validRootCertId}.json`);
@@ -30,56 +27,25 @@ export default defineEventHandler(async (event) => {
     // 生成新的ID
     const newId = randomUUID();
     
-    // 使用原证书算法或指定的新算法
-    const useKeyAlgorithm = keyAlgorithm || originalCertInfo.keyAlgorithm || 'rsa2048';
-    
-    // 创建新的根证书
-    const certOptions = {
+    // Read the actual certificate so renewals also preserve constraints from
+    // legacy/imported certificates whose JSON did not store extensions.
+    const originalMetadata = await readCertificateMetadata(validRootCertId, true);
+    const certOptions = normalizeCertificateOptions({
+      ...originalMetadata,
       id: newId,
-      commonName: originalCertInfo.commonName,
-      organization: originalCertInfo.organization,
-      organizationalUnit: originalCertInfo.organizationalUnit || '',
-      country: originalCertInfo.country,
-      state: originalCertInfo.state,
-      locality: originalCertInfo.locality,
-      validityPeriod: days,
-      keyAlgorithm: useKeyAlgorithm,
-      extensions: {
-        basicConstraints: {
-          ca: true,
-          pathLength: originalCertInfo.pathLength
-        },
-        keyUsage: ['keyCertSign', 'cRLSign', 'digitalSignature']
-      }
-    };
-    
-    // 创建根证书
-    const { key, cert } = await createRootCertificate(certOptions);
-    
-    // 创建证书信息
-    const now = new Date();
-    const expiryDate = new Date();
-    expiryDate.setDate(now.getDate() + days);
-    
-    // 构建新的证书信息对象
+      validityPeriod: validityPeriod ?? 3650,
+      keyAlgorithm: keyAlgorithm || originalMetadata.keyAlgorithm
+    }, true);
+    await createRootCertificate(certOptions);
+
     const certInfo = {
       id: newId,
-      commonName: certOptions.commonName,
-      organization: certOptions.organization,
-      organizationalUnit: certOptions.organizationalUnit,
-      country: certOptions.country,
-      state: certOptions.state,
-      locality: certOptions.locality,
-      createdAt: now.toISOString(),
-      expiryDate: expiryDate.toISOString(),
-      validityPeriod: days,
+      ...await readCertificateMetadata(newId, true),
       isRootCA: true,
       renewedFromId: validRootCertId,
-      keyAlgorithm: useKeyAlgorithm,
-      // 只有在原证书是默认证书时才继承默认标记
       isDefault: originalCertInfo.isDefault || false
     };
-    
+
     // 如果原证书是默认证书，需要更新原证书为非默认
     if (originalCertInfo.isDefault) {
       originalCertInfo.isDefault = false;

@@ -42,7 +42,8 @@ ENV ENABLE_SETTINGS=false
 
 COPY --from=build /app/.output ./.output
 RUN mkdir -p /app/data/certificates /app/data/root-certificates \
-  && chown -R node:node /app
+  && chown -R node:node /app \
+  && chmod 700 /app/data
 
 USER node
 EXPOSE 3000

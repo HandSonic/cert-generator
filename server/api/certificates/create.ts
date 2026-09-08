@@ -1,5 +1,5 @@
 // 导入证书生成函数
-import { createCertificate, createRootCertificate } from '../../utils/certificate';
+import { createCertificate, createRootCertificate, normalizeCertificateOptions, readCertificateMetadata } from '../../utils/certificate';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs';
@@ -74,8 +74,11 @@ export default defineEventHandler(async (event) => {
     // 生成唯一ID
     const id = randomUUID();
     
-    // 创建证书选项
-    const options: any = {
+    const isRootCA = body.isRootCA === true;
+    if (isRootCA && body.rootCertId) {
+      throw createError({ statusCode: 400, statusMessage: '根证书创建不支持 rootCertId，请通过普通证书的 CA 扩展创建中间证书' });
+    }
+    const options = normalizeCertificateOptions({
       id,
       commonName: body.commonName,
       organization: body.organization,
@@ -86,51 +89,22 @@ export default defineEventHandler(async (event) => {
       validityPeriod: body.validityPeriod,
       rootCertId: body.rootCertId,
       keyAlgorithm: body.keyAlgorithm || 'rsa2048',
-      extensions: body.extensions || {}
-    };
-    
-    // 根据是否有rootCertId决定创建自签名证书还是由CA签名的证书
-    if (!body.rootCertId && body.isRootCA) {
-      // 为根证书添加额外的属性
-      options.extensions = {
-        basicConstraints: {
-          ca: true,
-          pathLength: Number(options.extensions?.basicConstraints?.pathLength || 1)
-        },
-        keyUsage: ['keyCertSign', 'cRLSign', 'digitalSignature']
-      };
-      await createRootCertificate(options);
-    } else {
-      // 创建普通证书
-      await createCertificate(options);
-    }
-    
-    // 计算证书过期时间
-    const now = new Date();
-    const expiryDate = new Date();
-    expiryDate.setDate(now.getDate() + body.validityPeriod);
-    
-    // 创建证书结果信息
+      extensions: body.extensions
+    }, isRootCA);
+
+    if (isRootCA) await createRootCertificate(options);
+    else await createCertificate(options);
+
     const certInfo = {
       id,
-      commonName: body.commonName,
-      organization: body.organization,
-      organizationalUnit: body.organizationalUnit,
-      country: body.country,
-      state: body.state,
-      locality: body.locality,
-      createdAt: now.toISOString(),
-      expiryDate: expiryDate.toISOString(),
-      validityPeriod: body.validityPeriod,
-      keyAlgorithm: body.keyAlgorithm || 'rsa2048',
-      isRootCA: body.isRootCA === true,
+      ...await readCertificateMetadata(id, isRootCA),
+      isRootCA,
       signedByRootId: body.rootCertId || null,
-      rootCertId: body.rootCertId || null,
-      extensions: body.extensions || {}
+      rootCertId: body.rootCertId || null
     };
-    
+
     // 保存证书信息到JSON文件中
-    const baseDir = body.isRootCA ? path.join(process.cwd(), 'data', 'root-certificates') : path.join(process.cwd(), 'data', 'certificates');
+    const baseDir = isRootCA ? path.join(process.cwd(), 'data', 'root-certificates') : path.join(process.cwd(), 'data', 'certificates');
     fs.writeFileSync(
       path.join(baseDir, `${id}.json`),
       JSON.stringify(certInfo, null, 2)

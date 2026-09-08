@@ -145,7 +145,8 @@ function parseExtensions(text: string): CertificateExtensions {
 
       extensions.subjectAltName = sanEntries.map(entry => {
         const parts = entry.split(':');
-        const type = parts[0]!.trim();
+        const rawType = parts[0]!.trim();
+        const type = rawType === 'IP Address' ? 'IP' : rawType;
         const value = parts.slice(1).join(':').trim();
 
         return { type, value };

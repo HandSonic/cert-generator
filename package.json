@@ -13,7 +13,9 @@
   },
   "scripts": {
     "build": "nuxt build",
-    "dev": "nuxt dev  --host 0.0.0.0",
+    "dev": "nuxt dev --host 127.0.0.1",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:integration": "node --import tsx --test tests/integration/*.test.ts",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare"
@@ -29,9 +31,11 @@
     "@iconify-json/lucide": "^1.2.80",
     "@nuxt/icon": "^1.10.3",
     "@types/node": "^22.10.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "tsx": "^4.23.13"
   },
   "overrides": {
+    "@nuxt/devtools": "^3.3.1",
     "glob": "^10.5.0",
     "picomatch": "^2.3.2",
     "yaml": "^2.8.3"

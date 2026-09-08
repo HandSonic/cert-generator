@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { createRootCertificate } from '../../utils/certificate';
+import { createRootCertificate, normalizeCertificateOptions, readCertificateMetadata } from '../../utils/certificate';
 
 // 存储根证书的目录
 const ROOT_CERTS_DIR = path.join(process.cwd(), 'data', 'root-certificates');
@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
     const id = randomUUID();
     
     // 创建根证书
-    const certOptions = {
+    const certOptions = normalizeCertificateOptions({
       id,
       commonName,
       organization: organization || '',
@@ -46,33 +46,20 @@ export default defineEventHandler(async (event) => {
       country: country || '',
       state: state || '',
       locality: locality || '',
-      validityPeriod: validityPeriod || 3650, // 默认10年
+      validityPeriod: validityPeriod ?? 3650, // 默认10年
       keyAlgorithm: keyAlgorithm || 'rsa2048',
       extensions
-    };
+    }, true);
     
-    const { key, cert } = await createRootCertificate(certOptions);
+    await createRootCertificate(certOptions);
     
-    // 创建证书信息
-    const now = new Date();
-    const expiryDate = new Date();
-    expiryDate.setDate(now.getDate() + (validityPeriod || 3650));
-    
+    // Dates, subject and extensions come from the issued certificate.
     const certInfo = {
       id,
-      commonName,
-      organization: organization || '',
-      organizationalUnit: organizationalUnit || '',
-      country: country || '',
-      state: state || '',
-      locality: locality || '',
-      createdAt: now.toISOString(),
-      expiryDate: expiryDate.toISOString(),
-      validityPeriod: validityPeriod || 3650,
-      isRootCA: true,
-      keyAlgorithm: keyAlgorithm || 'rsa2048'
+      ...await readCertificateMetadata(id, true),
+      isRootCA: true
     };
-    
+
     // 保存证书信息
     fs.writeFileSync(
       path.join(ROOT_CERTS_DIR, `${id}.json`),
